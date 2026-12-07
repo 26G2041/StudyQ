@@ -17,6 +17,10 @@ import {
 } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-database.js";
 
 const $ = (id) => document.getElementById(id);
+const GEMINI_KEY_STORAGE = "studyq_gemini_api_key";
+const GEMINI_MODEL_STORAGE = "studyq_gemini_model";
+const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
+
 let currentUser = null;
 let isAdmin = false;
 let questions = {};
@@ -30,6 +34,8 @@ let profileListenerStarted = false;
 let categoryInputMode = "existing";
 let categoryModeTouched = false;
 let pendingSelectedCategory = null;
+let aiGenerating = false;
+let aiUndoSnapshot = null;
 
 const msg = (id, text) => { $(id).textContent = text; };
 const normalize = (value) =>
@@ -417,6 +423,314 @@ $("nextBtn").addEventListener("click", () => {
   showQuestion();
 });
 
+// --- Gemini API Configuration (A案: localStorage管理) ---
+function getStoredGeminiKey() {
+  try {
+    return localStorage.getItem(GEMINI_KEY_STORAGE) || "";
+  } catch {
+    return "";
+  }
+}
+
+function getStoredGeminiModel() {
+  try {
+    return localStorage.getItem(GEMINI_MODEL_STORAGE) || DEFAULT_GEMINI_MODEL;
+  } catch {
+    return DEFAULT_GEMINI_MODEL;
+  }
+}
+
+function initGeminiConfigUI() {
+  const keyInput = $("geminiApiKeyInput");
+  const modelSelect = $("geminiModelSelect");
+  const statusBadge = $("aiConfigStatus");
+  const box = $("aiConfigBox");
+  if (!keyInput || !modelSelect || !statusBadge || !box) return;
+
+  const savedKey = getStoredGeminiKey();
+  const savedModel = getStoredGeminiModel();
+
+  keyInput.value = savedKey;
+  if ([...modelSelect.options].some((opt) => opt.value === savedModel)) {
+    modelSelect.value = savedModel;
+  }
+
+  if (savedKey) {
+    statusBadge.textContent = `設定済み（${modelSelect.value}）`;
+    statusBadge.classList.remove("is-unset");
+    statusBadge.classList.add("is-ready");
+    box.open = false;
+  } else {
+    statusBadge.textContent = "未設定";
+    statusBadge.classList.remove("is-ready");
+    statusBadge.classList.add("is-unset");
+    box.open = true;
+  }
+}
+
+$("saveGeminiKeyBtn")?.addEventListener("click", () => {
+  const key = $("geminiApiKeyInput").value.trim();
+  const model = $("geminiModelSelect").value;
+  if (!key) {
+    msg("aiConfigMessage", "APIキーを入力してください。");
+    $("geminiApiKeyInput").focus();
+    return;
+  }
+  try {
+    localStorage.setItem(GEMINI_KEY_STORAGE, key);
+    localStorage.setItem(GEMINI_MODEL_STORAGE, model);
+    initGeminiConfigUI();
+    msg("aiConfigMessage", "ブラウザに保存しました。");
+    setTimeout(() => msg("aiConfigMessage", ""), 3000);
+  } catch {
+    msg("aiConfigMessage", "localStorageに保存できませんでした。ブラウザの設定を確認してください。");
+  }
+});
+
+$("geminiModelSelect")?.addEventListener("change", () => {
+  const savedKey = getStoredGeminiKey();
+  if (!savedKey) return;
+  try {
+    localStorage.setItem(GEMINI_MODEL_STORAGE, $("geminiModelSelect").value);
+    initGeminiConfigUI();
+  } catch {
+    // ignore storage errors
+  }
+});
+
+$("clearGeminiKeyBtn")?.addEventListener("click", () => {
+  try {
+    localStorage.removeItem(GEMINI_KEY_STORAGE);
+  } catch {
+    // ignore
+  }
+  $("geminiApiKeyInput").value = "";
+  initGeminiConfigUI();
+  msg("aiConfigMessage", "APIキーを削除しました。");
+});
+
+initGeminiConfigUI();
+
+// --- AI Completion for Question / Answer / Explanation ---
+function getCurrentCategoryDraft() {
+  const raw = categoryInputMode === "existing"
+    ? $("existingCategorySelect").value.trim()
+    : $("newCategory").value.trim();
+  const matched = getSortedCategories().find((cat) => normalize(cat) === normalize(raw));
+  return matched || raw;
+}
+
+function clearAiFieldHighlights() {
+  ["newQuestion", "newAnswer", "newExplanation"].forEach((id) => {
+    $(id)?.classList.remove("ai-filled");
+  });
+}
+
+function updateAiAssistState() {
+  const btn = $("aiCompleteBtn");
+  const hint = $("aiAssistHint");
+  const undoBtn = $("aiUndoBtn");
+  if (!btn || !hint) return;
+
+  const q = $("newQuestion").value.trim();
+  const a = $("newAnswer").value.trim();
+  const e = $("newExplanation").value.trim();
+
+  if (undoBtn) {
+    undoBtn.classList.toggle("hidden", !aiUndoSnapshot || aiGenerating);
+    undoBtn.disabled = aiGenerating;
+  }
+
+  if (aiGenerating) {
+    btn.disabled = true;
+    btn.classList.add("is-loading");
+    $("aiCompleteBtnLabel").textContent = "生成中...";
+    return;
+  }
+
+  btn.classList.remove("is-loading");
+  $("aiCompleteBtnLabel").textContent = "AIで補完";
+
+  if (!q && !a) {
+    btn.disabled = true;
+    hint.textContent = "問題または解答を入力すると、残りをAIで補完できます。";
+    return;
+  }
+
+  const missing = [];
+  if (!q) missing.push("問題");
+  if (!a) missing.push("解答");
+  if (!e) missing.push("解説");
+
+  if (!missing.length) {
+    btn.disabled = true;
+    hint.textContent = "問題・解答・解説がすべて入力済みです（再生成したい項目は空欄にしてください）。";
+    return;
+  }
+
+  btn.disabled = false;
+  const sourceLabel = q && a ? "「問題・解答」" : q ? "「問題」" : "「解答」";
+  hint.innerHTML = `${sourceLabel}をもとに <b>${escapeHtml(missing.join("・"))}</b> を補完します。`;
+}
+
+["newQuestion", "newAnswer", "newExplanation"].forEach((id) => {
+  $(id)?.addEventListener("input", () => {
+    $(id).classList.remove("ai-filled");
+    aiUndoSnapshot = null;
+    updateAiAssistState();
+  });
+});
+
+$("aiUndoBtn")?.addEventListener("click", () => {
+  if (!aiUndoSnapshot || aiGenerating) return;
+  $("newQuestion").value = aiUndoSnapshot.question;
+  $("newAnswer").value = aiUndoSnapshot.answer;
+  $("newExplanation").value = aiUndoSnapshot.explanation;
+  aiUndoSnapshot = null;
+  clearAiFieldHighlights();
+  updateAiAssistState();
+  msg("adminMessage", "AI補完前の状態に戻しました。");
+});
+
+async function requestGeminiCompletion({ apiKey, model, category, question, answer, explanation }) {
+  const missingFields = [];
+  if (!question) missingFields.push("question（問題文）");
+  if (!answer) missingFields.push("answer（簡潔な正解）");
+  if (!explanation) missingFields.push("explanation（わかりやすい解説）");
+
+  const prompt = [
+    "あなたは一問一答学習アプリ「StudyQ」の問題作成アシスタントです。",
+    "与えられた入力内容をもとに、空欄になっている項目（問題文・正解・解説）を自然な日本語で補完してください。",
+    "",
+    "【厳守ルール】",
+    "- すでに入力済みの項目は意味や表現を変えず、そのまま尊重すること。",
+    "- answer（正解）は一問一答で入力回答しやすい簡潔な語句・短文にすること。",
+    "- explanation（解説）は学習者が理解を深められるよう、2〜4文程度で簡潔かつ丁寧にまとめること。",
+    "- カテゴリ名そのものを出力に含める必要はありません。",
+    "",
+    `【カテゴリ】${category || "指定なし"}`,
+    `【現在の問題文】${question || "（未入力：作成してください）"}`,
+    `【現在の正解】${answer || "（未入力：作成してください）"}`,
+    `【現在の解説】${explanation || "（未入力：作成してください）"}`,
+    `【補完対象】${missingFields.join("、")}`
+  ].join("\n");
+
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": apiKey
+    },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: "OBJECT",
+          properties: {
+            question: { type: "STRING", description: "一問一答の問題文" },
+            answer: { type: "STRING", description: "簡潔な正解" },
+            explanation: { type: "STRING", description: "学習者向けのわかりやすい解説" }
+          },
+          required: ["question", "answer", "explanation"]
+        }
+      }
+    })
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const apiMsg = data?.error?.message || `HTTP ${response.status}`;
+    if (response.status === 400 || response.status === 403) {
+      throw new Error(`APIキーまたはモデル設定を確認してください（${apiMsg}）`);
+    }
+    if (response.status === 429) {
+      throw new Error("APIの利用上限（レート制限）に達しました。少し待ってから再試行してください。");
+    }
+    throw new Error(`AI補完に失敗しました（${apiMsg}）`);
+  }
+
+  const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!rawText) {
+    throw new Error("AIから有効な応答を取得できませんでした。");
+  }
+
+  return JSON.parse(rawText);
+}
+
+$("aiCompleteBtn")?.addEventListener("click", async () => {
+  if (!isAdmin || aiGenerating) return;
+
+  const apiKey = getStoredGeminiKey();
+  if (!apiKey) {
+    $("aiConfigBox").open = true;
+    $("geminiApiKeyInput").focus();
+    msg("adminMessage", "先に「Gemini API設定」でAPIキーを保存してください。");
+    return;
+  }
+
+  const currentQ = $("newQuestion").value.trim();
+  const currentA = $("newAnswer").value.trim();
+  const currentE = $("newExplanation").value.trim();
+  if (!currentQ && !currentA) return;
+
+  const model = getStoredGeminiModel();
+  const category = getCurrentCategoryDraft();
+  const snapshotBefore = {
+    question: $("newQuestion").value,
+    answer: $("newAnswer").value,
+    explanation: $("newExplanation").value
+  };
+
+  aiGenerating = true;
+  msg("adminMessage", "");
+  updateAiAssistState();
+
+  try {
+    const generated = await requestGeminiCompletion({
+      apiKey,
+      model,
+      category,
+      question: currentQ,
+      answer: currentA,
+      explanation: currentE
+    });
+
+    clearAiFieldHighlights();
+    const filledNames = [];
+
+    if (!currentQ && generated.question) {
+      $("newQuestion").value = String(generated.question).trim();
+      $("newQuestion").classList.add("ai-filled");
+      filledNames.push("問題");
+    }
+    if (!currentA && generated.answer) {
+      $("newAnswer").value = String(generated.answer).trim();
+      $("newAnswer").classList.add("ai-filled");
+      filledNames.push("正解");
+    }
+    if (!currentE && generated.explanation) {
+      $("newExplanation").value = String(generated.explanation).trim();
+      $("newExplanation").classList.add("ai-filled");
+      filledNames.push("解説");
+    }
+
+    if (filledNames.length) {
+      aiUndoSnapshot = snapshotBefore;
+      msg("adminMessage", `AIで「${filledNames.join("・")}」を補完しました。内容を確認して登録してください。`);
+    } else {
+      msg("adminMessage", "補完できる新しい内容がありませんでした。");
+    }
+  } catch (error) {
+    msg("adminMessage", error.message || "AI補完中にエラーが発生しました。");
+  } finally {
+    aiGenerating = false;
+    updateAiAssistState();
+  }
+});
+
+// --- Category Mode Switcher ---
 function getSortedCategories() {
   return [...new Set(
     values(questions)
@@ -515,11 +829,7 @@ $("newCategory").addEventListener("input", updateCategoryDuplicateHint);
 
 $("addQuestionBtn").addEventListener("click", async () => {
   if (!isAdmin) return;
-  const rawCategory = categoryInputMode === "existing"
-    ? $("existingCategorySelect").value.trim()
-    : $("newCategory").value.trim();
-  const matchedExisting = getSortedCategories().find((cat) => normalize(cat) === normalize(rawCategory));
-  const category = matchedExisting || rawCategory;
+  const category = getCurrentCategoryDraft();
 
   const question = $("newQuestion").value.trim();
   const answer = $("newAnswer").value.trim();
@@ -541,6 +851,9 @@ $("addQuestionBtn").addEventListener("click", async () => {
     ["newCategory", "newQuestion", "newAnswer", "newExplanation"].forEach((id) => {
       $(id).value = "";
     });
+    aiUndoSnapshot = null;
+    clearAiFieldHighlights();
+    updateAiAssistState();
     updateCategoryDuplicateHint();
 
     categoryModeTouched = true;
@@ -555,6 +868,8 @@ $("addQuestionBtn").addEventListener("click", async () => {
     msg("adminMessage", "登録できませんでした。管理者設定とデータベースルールを確認してください。");
   }
 });
+
+updateAiAssistState();
 
 function renderAdminCategoryOptions() {
   const select = $("adminCategorySelect");

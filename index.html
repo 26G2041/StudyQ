@@ -117,7 +117,37 @@
       <div class="page-intro compact-intro"><p class="eyebrow">ADMINISTRATION</p><h1>問題管理</h1></div>
       <div class="admin-tabs"><button type="button" class="secondary" data-admin-tab="adminManage">登録済み問題</button><button type="button" class="active" data-admin-tab="adminAdd">問題を追加</button></div>
       <h2>新しい問題を追加</h2>
-      <p class="muted">新しい問題を登録します。登録済み問題の確認・削除は「問題を管理」から行えます。</p>
+      <p class="muted">新しい問題を登録します。問題または解答を入力すると「AIで補完」から残りの項目を自動生成できます。</p>
+
+      <details id="aiConfigBox" class="ai-config-box">
+        <summary>
+          <span class="ai-config-title"><span class="ai-sparkle" aria-hidden="true">✦</span>Gemini API設定（AI補完用）</span>
+          <span id="aiConfigStatus" class="ai-status-badge is-unset">未設定</span>
+          <span class="card-chevron" aria-hidden="true">⌄</span>
+        </summary>
+        <div class="ai-config-body">
+          <div class="ai-config-grid">
+            <div>
+              <label for="geminiApiKeyInput">Gemini APIキー</label>
+              <input id="geminiApiKeyInput" type="password" placeholder="AIzaSy..." autocomplete="off">
+            </div>
+            <div>
+              <label for="geminiModelSelect">使用モデル</label>
+              <select id="geminiModelSelect">
+                <option value="gemini-3.8-flash">gemini-3.8-flash（推奨・標準）</option>
+                <option value="gemini-4-neon">gemini-4-neon（高速）</option>
+                <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite（軽量）</option>
+              </select>
+            </div>
+          </div>
+          <div class="ai-config-actions">
+            <button id="saveGeminiKeyBtn" type="button" class="secondary">キーを保存</button>
+            <button id="clearGeminiKeyBtn" type="button" class="ghost">削除</button>
+            <span id="aiConfigMessage" class="muted small" role="status"></span>
+          </div>
+          <p class="ai-security-note">※ APIキーはこのブラウザの <code>localStorage</code> にのみ保存され、サーバーやデータベースには送信されません。<a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a> で無料取得できます。</p>
+        </div>
+      </details>
 
       <div class="category-field">
         <div class="category-field-header">
@@ -137,6 +167,17 @@
         <div id="newCategoryPanel" class="hidden">
           <input id="newCategory" placeholder="新しいカテゴリ名を入力（例：英単語）" autocomplete="off">
           <p id="categoryDuplicateHint" class="field-hint hidden" role="status"></p>
+        </div>
+      </div>
+
+      <div class="ai-assist-bar">
+        <p id="aiAssistHint" class="ai-assist-hint">問題または解答を入力すると、残りをAIで補完できます。</p>
+        <div class="ai-assist-actions">
+          <button id="aiUndoBtn" type="button" class="ghost hidden">↶ 元に戻す</button>
+          <button id="aiCompleteBtn" type="button" class="ai-btn" disabled>
+            <span class="ai-sparkle" aria-hidden="true">✦</span>
+            <span id="aiCompleteBtnLabel">AIで補完</span>
+          </button>
         </div>
       </div>
 

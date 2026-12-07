@@ -115,6 +115,72 @@ const stats = () => {
   };
 };
 
+// --- Creator & Permission Helpers ---
+function isMyQuestion(question) {
+  return Boolean(currentUser?.uid) && Boolean(question?.createdBy) && question.createdBy === currentUser.uid;
+}
+
+function canManageQuestion(question) {
+  if (!currentUser || !question) return false;
+  if (isAdmin) return true;
+  return isMyQuestion(question);
+}
+
+function formatCreatorLabel(question) {
+  if (!question?.createdBy) return "管理者登録（旧データ）";
+  if (isMyQuestion(question)) return "あなた";
+  if (question.createdByEmail) {
+    const namePart = String(question.createdByEmail).split("@")[0];
+    return namePart || question.createdByEmail;
+  }
+  return "他の作成者";
+}
+
+function updateRoleUI() {
+  const navBtn = $("adminManageNav");
+  if (navBtn) {
+    navBtn.innerHTML = isAdmin
+      ? `<span>🗝</span>問題管理`
+      : `<span>✍</span>問題作成・管理`;
+  }
+
+  ["studioTitleAdd", "studioTitlePdf", "studioTitleManage"].forEach((id) => {
+    msg(id, isAdmin ? "問題管理（管理者）" : "問題作成・管理");
+  });
+
+  document.querySelectorAll('[data-admin-tab="adminManage"]').forEach((btn) => {
+    btn.textContent = isAdmin ? "📚 問題一覧（全件）" : "📚 自分の問題一覧";
+  });
+
+  document.querySelectorAll("[data-role-banner]").forEach((banner) => {
+    banner.classList.toggle("is-admin", isAdmin);
+  });
+  document.querySelectorAll("[data-role-badge]").forEach((badge) => {
+    badge.textContent = isAdmin ? "🗝 管理者モード" : "✍ 作成者モード";
+  });
+  document.querySelectorAll("[data-role-desc]").forEach((desc) => {
+    desc.textContent = isAdmin
+      ? "管理者権限により、すべてのユーザーが作成した問題を編集・削除できます。"
+      : "あなたが作成した問題をいつでも編集・削除できます（他の人の問題も学習できます）。";
+  });
+
+  msg("manageListHeading", isAdmin ? "登録済みの問題一覧（全件管理）" : "あなたが作成した問題一覧");
+  msg(
+    "manageListSubtext",
+    isAdmin
+      ? "すべての問題の作成者確認・編集・削除ができます。"
+      : "あなたが作成した問題をカテゴリとナンバー（#1, #2...）で絞り込み、編集・削除できます。"
+  );
+
+  const ownerFilterWrap = $("adminOwnerFilterWrap");
+  const filterGrid = $("adminFilterGrid");
+  if (ownerFilterWrap && filterGrid) {
+    ownerFilterWrap.classList.toggle("hidden", !isAdmin);
+    filterGrid.classList.toggle("filter-grid-3", isAdmin);
+    filterGrid.classList.toggle("filter-grid-2", !isAdmin);
+  }
+}
+
 // --- Category & Numbering (#1, #2...) Helpers ---
 function parseQuestionMeta(question) {
   const rawCat = String(question?.category || "").trim();
@@ -156,16 +222,17 @@ function parseQuestionMeta(question) {
   };
 }
 
-function getAllEnrichedQuestions() {
-  return values(questions).map((q) => ({
+function getAllEnrichedQuestions(sourceList = null) {
+  const base = sourceList || values(questions);
+  return base.map((q) => ({
     ...q,
-    _meta: parseQuestionMeta(q)
+    _meta: q._meta || parseQuestionMeta(q)
   }));
 }
 
-function getCategoryStatsMap() {
+function getCategoryStatsMap(sourceList = null) {
   const map = {};
-  getAllEnrichedQuestions().forEach((item) => {
+  getAllEnrichedQuestions(sourceList).forEach((item) => {
     const cat = item._meta.category;
     if (!cat) return;
     if (!map[cat]) {
@@ -188,14 +255,14 @@ function getCategoryStatsMap() {
   return map;
 }
 
-function getSortedBaseCategories() {
-  const statsMap = getCategoryStatsMap();
+function getSortedBaseCategories(sourceList = null) {
+  const statsMap = getCategoryStatsMap(sourceList);
   return Object.keys(statsMap).sort((a, b) => a.localeCompare(b, "ja"));
 }
 
-function getCategoryNumberInfo(categoryName) {
+function getCategoryNumberInfo(categoryName, sourceList = null) {
   const cleanCat = String(categoryName || "").trim();
-  const statsMap = getCategoryStatsMap();
+  const statsMap = getCategoryStatsMap(sourceList);
   const info = statsMap[cleanCat];
   if (!info) {
     return {
@@ -234,7 +301,7 @@ function matchesCategoryAndNumber(item, selectedCategory, selectedNumber) {
   return meta.number === Number(selectedNumber);
 }
 
-function populateNumberFilterSelect(selectEl, categoryName, { includeWhenAll = false } = {}) {
+function populateNumberFilterSelect(selectEl, categoryName, { includeWhenAll = false, sourceList = null } = {}) {
   if (!selectEl) return;
   const previousValue = selectEl.value || "all";
   selectEl.replaceChildren();
@@ -252,7 +319,7 @@ function populateNumberFilterSelect(selectEl, categoryName, { includeWhenAll = f
     }
     const globalCounts = {};
     let globalUnnumbered = 0;
-    getAllEnrichedQuestions().forEach((item) => {
+    getAllEnrichedQuestions(sourceList).forEach((item) => {
       if (item._meta.number !== null) {
         globalCounts[item._meta.number] = (globalCounts[item._meta.number] || 0) + 1;
       } else {
@@ -279,7 +346,7 @@ function populateNumberFilterSelect(selectEl, categoryName, { includeWhenAll = f
     return;
   }
 
-  const info = getCategoryNumberInfo(categoryName);
+  const info = getCategoryNumberInfo(categoryName, sourceList);
   allOpt.textContent = `すべてのナンバー（全${info.total}問）`;
 
   info.numbers.forEach((n) => {
@@ -342,7 +409,7 @@ function escapeHtml(value) {
 }
 
 function showTab(tab) {
-  if (tab.startsWith("admin") && !isAdmin) return;
+  if (tab.startsWith("admin") && !currentUser) return;
   document.querySelectorAll(".tab").forEach((section) => section.classList.add("hidden"));
   $(tab).classList.remove("hidden");
   document.querySelectorAll("[data-tab]").forEach((button) => {
@@ -362,7 +429,7 @@ document.querySelectorAll("[data-start-mode]").forEach((button) => {
 });
 document.querySelectorAll("[data-admin-tab]").forEach((button) => {
   button.addEventListener("click", () => {
-    if (!isAdmin) return;
+    if (!currentUser) return;
     showTab(button.dataset.adminTab);
   });
 });
@@ -418,13 +485,14 @@ onAuthStateChanged(auth, async (user) => {
     const adminSnapshot = await get(ref(db, `admins/${user.uid}`));
     if (currentUser?.uid !== user.uid) return;
     isAdmin = adminSnapshot.val() === true;
-    $("adminManageNav").classList.toggle("hidden", !isAdmin);
+    $("adminManageNav").classList.remove("hidden");
+    updateRoleUI();
 
     if (!questionsListenerStarted) {
       questionsListenerStarted = true;
       onValue(ref(db, "questions"), (snapshot) => {
         questions = snapshot.val() || {};
-        if (editingQuestionId && !questions[editingQuestionId]) {
+        if (editingQuestionId && !canManageQuestion(questions[editingQuestionId])) {
           editingQuestionId = null;
         }
         renderAdminCategoryOptions();
@@ -608,7 +676,7 @@ function renderLibraryBookshelf() {
     container.innerHTML = `
       <div class="bookshelf-cabinet-header">
         <span class="bookshelf-cabinet-title">📚 問題集一覧</span>
-        <span class="bookshelf-cabinet-hint">問題管理から問題を追加すると、ここに並びます</span>
+        <span class="bookshelf-cabinet-hint">「問題作成・管理」から問題を追加すると、ここに並びます</span>
       </div>
       <div class="bookshelf-empty">まだ登録されている問題がありません。</div>
       <div class="bookshelf-plank"></div>
@@ -743,6 +811,34 @@ function renderLearningLibrary() {
   renderLearningLibraryList();
 }
 
+function openQuestionInEditor(questionId) {
+  const target = questions[questionId];
+  if (!canManageQuestion(target)) return;
+  const meta = parseQuestionMeta(target);
+  editingQuestionId = questionId;
+  showTab("adminManage");
+  if ($("adminOwnerFilter")) {
+    $("adminOwnerFilter").value = "all";
+  }
+  renderAdminCategoryOptions();
+  if (meta.category && [...$("adminCategorySelect").options].some((o) => o.value === meta.category)) {
+    $("adminCategorySelect").value = meta.category;
+    populateNumberFilterSelect($("adminNumberSelect"), meta.category, {
+      includeWhenAll: true,
+      sourceList: getManageableBaseQuestions()
+    });
+  } else {
+    $("adminCategorySelect").value = "all";
+    populateNumberFilterSelect($("adminNumberSelect"), "all", {
+      includeWhenAll: true,
+      sourceList: getManageableBaseQuestions()
+    });
+  }
+  $("adminNumberSelect").value = "all";
+  renderAdminList();
+  $("editQuestionInput")?.focus();
+}
+
 function renderLearningLibraryList() {
   const category = $("libraryCategorySelect").value;
   const numberFilter = $("libraryNumberSelect").value || "all";
@@ -777,22 +873,36 @@ function renderLearningLibraryList() {
     return;
   }
 
-  list.innerHTML = matched.map((item, index) => `
-    <details class="learning-card">
-      <summary>
-        <span class="card-number">${String(index + 1).padStart(2, "0")}</span>
-        <div class="learning-question-wrap">
-          ${item._meta.numberLabel ? `<span class="pill-subtle">${escapeHtml(item._meta.numberLabel)}</span>` : ""}
-          <span class="learning-question">${escapeHtml(item.question || "（問題文なし）")}</span>
+  list.innerHTML = matched.map((item, index) => {
+    const mine = isMyQuestion(item);
+    const editable = canManageQuestion(item);
+    return `
+      <details class="learning-card">
+        <summary>
+          <span class="card-number">${String(index + 1).padStart(2, "0")}</span>
+          <div class="learning-question-wrap">
+            ${item._meta.numberLabel ? `<span class="pill-subtle">${escapeHtml(item._meta.numberLabel)}</span>` : ""}
+            <span class="learning-question">${escapeHtml(item.question || "（問題文なし）")}</span>
+            <div class="learning-meta-row">
+              <span class="creator-badge ${mine ? "is-mine" : ""}">👤 作成者: ${escapeHtml(formatCreatorLabel(item))}</span>
+            </div>
+          </div>
+          <span class="card-chevron" aria-hidden="true">⌄</span>
+        </summary>
+        <div class="learning-card-body">
+          <div class="learning-detail"><h4>正解</h4><p class="answer-text">${escapeHtml(item.answer || "解答は登録されていません。")}</p></div>
+          <div class="learning-detail"><h4>解説</h4><p>${escapeHtml(item.explanation || "解説は登録されていません。")}</p></div>
+          ${editable ? `<div class="learning-card-actions"><button type="button" class="secondary small-btn" data-jump-edit="${escapeHtml(item.id)}">✏ この問題を編集</button></div>` : ""}
         </div>
-        <span class="card-chevron" aria-hidden="true">⌄</span>
-      </summary>
-      <div class="learning-card-body">
-        <div class="learning-detail"><h4>正解</h4><p class="answer-text">${escapeHtml(item.answer || "解答は登録されていません。")}</p></div>
-        <div class="learning-detail"><h4>解説</h4><p>${escapeHtml(item.explanation || "解説は登録されていません。")}</p></div>
-      </div>
-    </details>
-  `).join("");
+      </details>
+    `;
+  }).join("");
+
+  list.querySelectorAll("[data-jump-edit]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      openQuestionInEditor(btn.dataset.jumpEdit);
+    });
+  });
 }
 
 $("libraryCategorySelect").addEventListener("change", () => {
@@ -1455,7 +1565,7 @@ async function requestGeminiCompletion({ apiKey, model, category, question, answ
 }
 
 $("aiCompleteBtn")?.addEventListener("click", async () => {
-  if (!isAdmin || aiGenerating) return;
+  if (!currentUser || aiGenerating) return;
 
   const apiKey = getStoredGeminiKey();
   if (!apiKey) {
@@ -1526,7 +1636,7 @@ $("aiCompleteBtn")?.addEventListener("click", async () => {
 });
 
 $("addQuestionBtn").addEventListener("click", async () => {
-  if (!isAdmin) return;
+  if (!currentUser) return;
   const category = getCategoryDraft("add");
   const numberMode = numberStates.add.mode;
   const numberVal = getNumberDraft("add");
@@ -1553,6 +1663,8 @@ $("addQuestionBtn").addEventListener("click", async () => {
       question,
       answer,
       explanation,
+      createdBy: currentUser.uid,
+      createdByEmail: currentUser.email || "",
       createdAt: serverTimestamp()
     });
     ["newCategory", "newQuestion", "newAnswer", "newExplanation"].forEach((id) => {
@@ -1582,7 +1694,7 @@ $("addQuestionBtn").addEventListener("click", async () => {
       : category;
     msg("adminMessage", savedLabel ? `「${savedLabel}」に問題を登録しました。` : "問題を登録しました。");
   } catch {
-    msg("adminMessage", "登録できませんでした。管理者設定とデータベースルールを確認してください。");
+    msg("adminMessage", "登録できませんでした。データベースの書き込みルールを確認してください。");
   }
 });
 
@@ -2075,7 +2187,7 @@ $("pdfDeselectAllBtn")?.addEventListener("click", () => {
 });
 
 $("generateFromPdfBtn")?.addEventListener("click", async () => {
-  if (!isAdmin || pdfGenerating) return;
+  if (!currentUser || pdfGenerating) return;
 
   const apiKey = getStoredGeminiKey();
   if (!apiKey) {
@@ -2150,7 +2262,7 @@ $("generateFromPdfBtn")?.addEventListener("click", async () => {
 });
 
 $("registerPdfQuestionsBtn")?.addEventListener("click", async () => {
-  if (!isAdmin) return;
+  if (!currentUser) return;
   const toRegister = pdfGeneratedDrafts
     .filter((item) => item.checked)
     .map((item) => ({
@@ -2184,6 +2296,8 @@ $("registerPdfQuestionsBtn")?.addEventListener("click", async () => {
       question: item.question,
       answer: item.answer,
       explanation: item.explanation,
+      createdBy: currentUser.uid,
+      createdByEmail: currentUser.email || "",
       createdAt: serverTimestamp()
     };
   });
@@ -2216,24 +2330,40 @@ $("registerPdfQuestionsBtn")?.addEventListener("click", async () => {
       : (category ? `「${category}」に` : "未分類として");
     msg("pdfGenerateStatus", `${savedLabel} ${toRegister.length}問を一括登録しました！`);
   } catch {
-    msg("pdfGenerateStatus", "一括登録できませんでした。管理者設定とデータベースルールを確認してください。");
+    msg("pdfGenerateStatus", "一括登録できませんでした。データベースの書き込みルールを確認してください。");
     updatePdfSelectedSummary();
   }
 });
 
-// --- Admin Question List, Inline Edit & Bulk Delete ---
+// --- Question Management (Creators manage own questions; Admins manage all) ---
+function getManageableBaseQuestions() {
+  const all = getAllEnrichedQuestions();
+  if (!isAdmin) {
+    return all.filter((item) => isMyQuestion(item));
+  }
+  const ownerFilter = $("adminOwnerFilter")?.value || "all";
+  if (ownerFilter === "mine") {
+    return all.filter((item) => isMyQuestion(item));
+  }
+  if (ownerFilter === "legacy") {
+    return all.filter((item) => !item.createdBy);
+  }
+  return all;
+}
+
 function renderAdminCategoryOptions() {
   const select = $("adminCategorySelect");
   if (!select) return;
   const selected = select.value || "all";
-  const statsMap = getCategoryStatsMap();
+  const manageableList = getManageableBaseQuestions();
+  const statsMap = getCategoryStatsMap(manageableList);
   const categories = Object.keys(statsMap).sort((a, b) => a.localeCompare(b, "ja"));
 
-  // 編集フォーム用datalistも最新化
+  // 編集フォーム用datalistはアプリ全体の全カテゴリを候補として提供
   const datalist = $("adminEditCategoryDatalist");
   if (datalist) {
     datalist.replaceChildren();
-    categories.forEach((cat) => {
+    getSortedBaseCategories().forEach((cat) => {
       const opt = document.createElement("option");
       opt.value = cat;
       datalist.appendChild(opt);
@@ -2243,7 +2373,7 @@ function renderAdminCategoryOptions() {
   select.replaceChildren();
   const allOption = document.createElement("option");
   allOption.value = "all";
-  allOption.textContent = `すべてのカテゴリ（全${getAllEnrichedQuestions().length}問）`;
+  allOption.textContent = `すべてのカテゴリ（全${manageableList.length}問）`;
   select.appendChild(allOption);
 
   categories.forEach((category) => {
@@ -2262,16 +2392,19 @@ function renderAdminCategoryOptions() {
     select.value = selected;
   }
 
-  populateNumberFilterSelect($("adminNumberSelect"), select.value, { includeWhenAll: true });
+  populateNumberFilterSelect($("adminNumberSelect"), select.value, {
+    includeWhenAll: true,
+    sourceList: manageableList
+  });
   renderAdminList();
 }
 
 function renderAdminList() {
-  if (!isAdmin) return;
+  if (!currentUser) return;
   const selectedCategory = $("adminCategorySelect")?.value || "all";
   const selectedNumber = $("adminNumberSelect")?.value || "all";
 
-  const allQuestions = getAllEnrichedQuestions().sort((a, b) => {
+  const manageableList = getManageableBaseQuestions().sort((a, b) => {
     const catCmp = a._meta.category.localeCompare(b._meta.category, "ja");
     if (catCmp !== 0) return catCmp;
     const na = a._meta.number ?? Number.MAX_SAFE_INTEGER;
@@ -2279,7 +2412,7 @@ function renderAdminList() {
     return na - nb;
   });
 
-  const list = allQuestions.filter((item) =>
+  const list = manageableList.filter((item) =>
     matchesCategoryAndNumber(item, selectedCategory, selectedNumber)
   );
 
@@ -2299,20 +2432,28 @@ function renderAdminList() {
       : selectedNumber === "none"
         ? `${selectedCategory}（ナンバーなし）`
         : `${selectedCategory} #${selectedNumber}`;
-    bulkDeleteButton.textContent = `「${targetName}」の問題をすべて削除（${list.length}問）`;
+    bulkDeleteButton.textContent = isAdmin
+      ? `「${targetName}」の問題をすべて削除（${list.length}問）`
+      : `「${targetName}」の自分の問題をすべて削除（${list.length}問）`;
   }
 
   const container = $("questionList");
   if (!list.length) {
-    container.textContent = selectedCategory === "all" && selectedNumber === "all"
-      ? "登録された問題はありません。"
-      : "この条件に一致する問題はありません。";
+    if (!manageableList.length && !isAdmin) {
+      container.textContent = "まだあなたが作成した問題はありません。「✍ 新しい問題を追加」または「✦ PDFから自動作成」から問題を作成できます。";
+    } else {
+      container.textContent = selectedCategory === "all" && selectedNumber === "all"
+        ? "該当する問題はありません。"
+        : "この条件に一致する問題はありません。";
+    }
     return;
   }
 
   container.innerHTML = list.map((item, index) => {
     const numStr = String(index + 1).padStart(2, "0");
-    const isEditing = editingQuestionId === item.id;
+    const isEditing = editingQuestionId === item.id && canManageQuestion(item);
+    const mine = isMyQuestion(item);
+    const creatorTag = `<span class="creator-badge ${mine ? "is-mine" : ""}">👤 作成者: ${escapeHtml(formatCreatorLabel(item))}</span>`;
 
     if (isEditing) {
       const currentNumVal = item._meta.number !== null ? String(item._meta.number) : "";
@@ -2323,6 +2464,7 @@ function renderAdminList() {
             <span class="admin-summary-text">
               <span class="edit-mode-badge">✏ 編集中</span>
               <span class="pill">📖 ${escapeHtml(item._meta.displayCategory)}</span>
+              ${creatorTag}
               <b>${escapeHtml(item.question || "（問題文なし）")}</b>
             </span>
             <span class="card-chevron" aria-hidden="true">⌄</span>
@@ -2362,7 +2504,15 @@ function renderAdminList() {
 
     return `
       <details class="admin-question-card">
-        <summary><span class="card-number">${numStr}</span><span class="admin-summary-text"><span class="pill">📖 ${escapeHtml(item._meta.displayCategory)}</span><b>${escapeHtml(item.question || "（問題文なし）")}</b></span><span class="card-chevron" aria-hidden="true">⌄</span></summary>
+        <summary>
+          <span class="card-number">${numStr}</span>
+          <span class="admin-summary-text">
+            <span class="pill">📖 ${escapeHtml(item._meta.displayCategory)}</span>
+            ${creatorTag}
+            <b>${escapeHtml(item.question || "（問題文なし）")}</b>
+          </span>
+          <span class="card-chevron" aria-hidden="true">⌄</span>
+        </summary>
         <div class="admin-question-body">
           <div class="admin-question-detail"><b>正解</b><p>${escapeHtml(item.answer || "解答は登録されていません。")}</p></div>
           <div class="admin-question-detail"><b>解説</b><p>${escapeHtml(item.explanation || "解説は登録されていません。")}</p></div>
@@ -2378,7 +2528,11 @@ function renderAdminList() {
   // 編集開始ボタン
   container.querySelectorAll("[data-edit]").forEach((button) => {
     button.addEventListener("click", () => {
-      if (!isAdmin) return;
+      const target = questions[button.dataset.edit];
+      if (!canManageQuestion(target)) {
+        msg("adminManageMessage", "この問題を編集する権限がありません。");
+        return;
+      }
       editingQuestionId = button.dataset.edit;
       msg("adminManageMessage", "");
       renderAdminList();
@@ -2398,14 +2552,16 @@ function renderAdminList() {
   // 編集保存ボタン
   container.querySelectorAll("[data-save-edit]").forEach((button) => {
     button.addEventListener("click", async () => {
-      if (!isAdmin) return;
       const questionId = button.dataset.saveEdit;
-      if (!questionId || !questions[questionId]) return;
+      const target = questions[questionId];
+      if (!questionId || !target || !canManageQuestion(target)) {
+        msg("adminManageMessage", "この問題を編集する権限がありません（作成者または管理者のみ編集できます）。");
+        return;
+      }
 
       let rawCat = ($("editCategoryInput")?.value || "").trim();
       let rawNumStr = ($("editNumberInput")?.value || "").trim();
 
-      // カテゴリ欄に「英単語 #2」のように入力された場合の自動分離
       const hashMatch = rawCat.match(/^(.*?)\s*#(\d+)$/);
       if (hashMatch) {
         rawCat = hashMatch[1].trim();
@@ -2414,7 +2570,6 @@ function renderAdminList() {
         }
       }
 
-      // 既存カテゴリと表記ゆれ（大文字小文字・空白）のみ違う場合は既存カテゴリ名に統一
       const matchedCat = getSortedBaseCategories().find(
         (cat) => normalize(cat) === normalize(rawCat)
       );
@@ -2451,14 +2606,15 @@ function renderAdminList() {
           question,
           answer,
           explanation,
-          updatedAt: serverTimestamp()
+          updatedAt: serverTimestamp(),
+          updatedBy: currentUser.uid
         });
         editingQuestionId = null;
         msg("adminManageMessage", "問題を更新しました。");
       } catch {
         button.disabled = false;
         button.textContent = "変更を保存";
-        msg("adminManageMessage", "更新できませんでした。管理者設定とデータベースルールを確認してください。");
+        msg("adminManageMessage", "更新できませんでした。データベースの書き込みルールを確認してください。");
       }
     });
   });
@@ -2466,9 +2622,11 @@ function renderAdminList() {
   // 個別削除ボタン
   container.querySelectorAll("[data-delete]").forEach((button) => {
     button.addEventListener("click", async () => {
-      if (!isAdmin) return;
       const question = questions[button.dataset.delete];
-      if (!question) return;
+      if (!question || !canManageQuestion(question)) {
+        msg("adminManageMessage", "この問題を削除する権限がありません。");
+        return;
+      }
       const title = String(question.question || "この問題").slice(0, 60);
       if (!confirm(`次の問題を削除しますか？\n\n${title}\n\nこの操作は取り消せません。`)) return;
       button.disabled = true;
@@ -2480,16 +2638,25 @@ function renderAdminList() {
         msg("adminManageMessage", "問題を削除しました。");
       } catch {
         button.disabled = false;
-        msg("adminManageMessage", "削除できませんでした。管理者設定とデータベースルールを確認してください。");
+        msg("adminManageMessage", "削除できませんでした。データベースの書き込みルールを確認してください。");
       }
     });
   });
 }
 
+$("adminOwnerFilter")?.addEventListener("change", () => {
+  msg("adminManageMessage", "");
+  editingQuestionId = null;
+  renderAdminCategoryOptions();
+});
+
 $("adminCategorySelect").addEventListener("change", () => {
   msg("adminManageMessage", "");
   editingQuestionId = null;
-  populateNumberFilterSelect($("adminNumberSelect"), $("adminCategorySelect").value, { includeWhenAll: true });
+  populateNumberFilterSelect($("adminNumberSelect"), $("adminCategorySelect").value, {
+    includeWhenAll: true,
+    sourceList: getManageableBaseQuestions()
+  });
   renderAdminList();
 });
 
@@ -2500,13 +2667,13 @@ $("adminNumberSelect").addEventListener("change", () => {
 });
 
 $("deleteCategoryBtn").addEventListener("click", async () => {
-  if (!isAdmin) return;
+  if (!currentUser) return;
   const category = $("adminCategorySelect").value;
   const selectedNumber = $("adminNumberSelect").value || "all";
   if (category === "all") return;
 
-  const matched = getAllEnrichedQuestions().filter((item) =>
-    matchesCategoryAndNumber(item, category, selectedNumber)
+  const matched = getManageableBaseQuestions().filter((item) =>
+    matchesCategoryAndNumber(item, category, selectedNumber) && canManageQuestion(item)
   );
   if (!matched.length) return;
 
@@ -2516,8 +2683,9 @@ $("deleteCategoryBtn").addEventListener("click", async () => {
       ? `「${category}（ナンバーなし）」`
       : `「${category} #${selectedNumber}」`;
 
+  const scopeWord = isAdmin ? "登録されている" : "あなたが作成した";
   const confirmed = confirm(
-    `${targetName}に登録されている${matched.length}問をすべて削除しますか？\n\nこの操作は取り消せません。`
+    `${targetName}に${scopeWord}${matched.length}問をすべて削除しますか？\n\nこの操作は取り消せません。`
   );
   if (!confirmed) return;
 
@@ -2532,7 +2700,7 @@ $("deleteCategoryBtn").addEventListener("click", async () => {
     await update(ref(db), updates);
     msg("adminManageMessage", `${targetName}の${matched.length}問を削除しました。`);
   } catch {
-    msg("adminManageMessage", "一括削除できませんでした。管理者設定とデータベースルールを確認してください。");
+    msg("adminManageMessage", "一括削除できませんでした。データベースの書き込みルールを確認してください。");
     renderAdminList();
   }
 });

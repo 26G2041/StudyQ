@@ -6,14 +6,17 @@
         ".write": false
       }
     },
-    "questions": {
-      ".read": "auth != null",
-      ".write": "auth != null && root.child('admins').child(auth.uid).val() === true"
-    },
     "users": {
       "$uid": {
         ".read": "auth != null && auth.uid === $uid",
-        ".write": auth != null && auth.uid === $uid
+        ".write": "auth != null && auth.uid === $uid"
+      }
+    },
+    "questions": {
+      ".read": "auth != null",
+      "$questionId": {
+        ".write": "auth != null && ( (!data.exists() && newData.exists() && newData.child('createdBy').val() === auth.uid) || (data.exists() && newData.exists() && (root.child('admins').child(auth.uid).val() === true || data.child('createdBy').val() === auth.uid) && newData.child('createdBy').val() === data.child('createdBy').val()) || (data.exists() && !newData.exists() && (root.child('admins').child(auth.uid).val() === true || data.child('createdBy').val() === auth.uid)) )",
+        ".validate": "!newData.exists() || (newData.hasChildren(['question', 'answer']) && newData.child('question').isString() && newData.child('question').val().length > 0 && newData.child('answer').isString() && newData.child('answer').val().length > 0 && (!newData.child('createdBy').exists() || newData.child('createdBy').isString()))"
       }
     }
   }

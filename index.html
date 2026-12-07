@@ -11,7 +11,57 @@
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;800&family=Shippori+Mincho:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./style.css">
   <style>
-    /* 管理者用：問題インライン編集フォーム */
+    /* 権限・作成者バッジ＆インライン編集フォーム */
+    .role-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 10px 14px;
+      margin-bottom: 14px;
+      border-radius: 10px;
+      background: #f3f7f5;
+      border: 1px solid #d5e3dc;
+      font-size: 0.85rem;
+      color: #1f3f33;
+    }
+    .role-banner.is-admin {
+      background: #fdf8ee;
+      border-color: #e6d3a7;
+      color: #5c4312;
+    }
+    .role-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 700;
+      background: #234d3e;
+      color: #fff;
+    }
+    .role-banner.is-admin .role-badge {
+      background: #8a6318;
+    }
+    .creator-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 600;
+      background: #eef2f0;
+      color: #3b5249;
+      border: 1px solid #d5e0db;
+    }
+    .creator-badge.is-mine {
+      background: #e6f3ed;
+      color: #1d5c43;
+      border-color: #b7dccb;
+    }
     .admin-question-card.is-editing {
       border-color: #234d3e;
       box-shadow: 0 6px 20px rgba(35, 77, 62, 0.12);
@@ -40,6 +90,16 @@
       gap: 12px;
       align-items: end;
     }
+    .filter-grid-3 {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 12px;
+    }
+    @media (max-width: 720px) {
+      .filter-grid-3 {
+        grid-template-columns: 1fr;
+      }
+    }
     @media (max-width: 600px) {
       .admin-edit-grid {
         grid-template-columns: 1fr;
@@ -59,12 +119,20 @@
       color: #6b7280;
       margin: 0;
     }
-    .admin-question-actions {
+    .admin-question-actions,
+    .learning-card-actions {
       display: flex;
       flex-wrap: wrap;
       gap: 8px;
       justify-content: flex-end;
       margin-top: 8px;
+    }
+    .learning-meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin-top: 4px;
     }
   </style>
   <script type="module" src="./app.js"></script>
@@ -107,7 +175,7 @@
       <button data-tab="quiz"><span>📖</span>問題演習</button>
       <button data-tab="library"><span>📚</span>問題集一覧</button>
       <button data-tab="history"><span>🔖</span>学習記録</button>
-      <button id="adminManageNav" data-tab="adminManage" class="hidden"><span>🗝</span>問題管理</button>
+      <button id="adminManageNav" data-tab="adminManage" class="hidden"><span>✍</span>問題作成・管理</button>
     </nav>
 
     <section id="home" class="tab card">
@@ -208,11 +276,15 @@
     </section>
 
     <section id="adminAdd" class="tab card hidden">
-      <div class="page-intro compact-intro"><p class="eyebrow">ADMIN DESK</p><h1>問題管理</h1></div>
+      <div class="page-intro compact-intro"><p class="eyebrow">QUESTION STUDIO</p><h1 id="studioTitleAdd">問題作成・管理</h1></div>
       <div class="admin-tabs">
-        <button type="button" class="secondary" data-admin-tab="adminManage">📚 問題一覧</button>
+        <button type="button" class="secondary" data-admin-tab="adminManage">📚 自分の問題一覧</button>
         <button type="button" class="active" data-admin-tab="adminAdd">✍ 新しい問題を追加</button>
         <button type="button" class="secondary" data-admin-tab="adminPdf">✦ PDFから自動作成</button>
+      </div>
+      <div class="role-banner" data-role-banner>
+        <span class="role-badge" data-role-badge>作成者モード</span>
+        <span data-role-desc>あなたが作成した問題をいつでも編集・削除できます。</span>
       </div>
       <h2>新しい問題を1問ずつ追加</h2>
       <p class="muted">カテゴリに「#1」「#2」のようなナンバリングを付けて登録できます。</p>
@@ -323,11 +395,15 @@
     </section>
 
     <section id="adminPdf" class="tab card hidden">
-      <div class="page-intro compact-intro"><p class="eyebrow">ADMIN DESK</p><h1>問題管理</h1></div>
+      <div class="page-intro compact-intro"><p class="eyebrow">QUESTION STUDIO</p><h1 id="studioTitlePdf">問題作成・管理</h1></div>
       <div class="admin-tabs">
-        <button type="button" class="secondary" data-admin-tab="adminManage">📚 問題一覧</button>
+        <button type="button" class="secondary" data-admin-tab="adminManage">📚 自分の問題一覧</button>
         <button type="button" class="secondary" data-admin-tab="adminAdd">✍ 新しい問題を追加</button>
         <button type="button" class="active" data-admin-tab="adminPdf">✦ PDFから自動作成</button>
+      </div>
+      <div class="role-banner" data-role-banner>
+        <span class="role-badge" data-role-badge>作成者モード</span>
+        <span data-role-desc>あなたが作成した問題をいつでも編集・削除できます。</span>
       </div>
       <h2>PDF資料から問題を一括生成</h2>
       <p class="muted">ブラウザ内でPDFテキストを高速抽出し、指定したカテゴリとナンバー（#1, #2...）の問題集として一括生成します。</p>
@@ -480,16 +556,28 @@
     </section>
 
     <section id="adminManage" class="tab card hidden">
-      <div class="page-intro compact-intro"><p class="eyebrow">ADMIN DESK</p><h1>問題管理</h1></div>
+      <div class="page-intro compact-intro"><p class="eyebrow">QUESTION STUDIO</p><h1 id="studioTitleManage">問題作成・管理</h1></div>
       <div class="admin-tabs">
-        <button type="button" class="active" data-admin-tab="adminManage">📚 問題一覧</button>
+        <button type="button" class="active" data-admin-tab="adminManage">📚 自分の問題一覧</button>
         <button type="button" class="secondary" data-admin-tab="adminAdd">✍ 新しい問題を追加</button>
         <button type="button" class="secondary" data-admin-tab="adminPdf">✦ PDFから自動作成</button>
       </div>
-      <h2>登録済みの問題一覧</h2>
-      <p class="muted">カテゴリとナンバー（#1, #2...）で絞り込み、問題・解答・解説の編集や削除ができます。</p>
+      <div class="role-banner" data-role-banner>
+        <span class="role-badge" data-role-badge>作成者モード</span>
+        <span data-role-desc>あなたが作成した問題をいつでも編集・削除できます。</span>
+      </div>
+      <h2 id="manageListHeading">あなたが作成した問題一覧</h2>
+      <p id="manageListSubtext" class="muted">あなたが作成した問題をカテゴリとナンバー（#1, #2...）で絞り込み、編集・削除できます。</p>
       <datalist id="adminEditCategoryDatalist"></datalist>
-      <div class="filter-grid-2">
+      <div id="adminFilterGrid" class="filter-grid-2">
+        <div id="adminOwnerFilterWrap" class="hidden">
+          <label for="adminOwnerFilter">作成者フィルター（管理者専用）</label>
+          <select id="adminOwnerFilter">
+            <option value="all">すべての作成者</option>
+            <option value="mine">自分が作成した問題のみ</option>
+            <option value="legacy">作成者未設定（旧データ）</option>
+          </select>
+        </div>
         <div>
           <label for="adminCategorySelect">表示するカテゴリ</label>
           <select id="adminCategorySelect">

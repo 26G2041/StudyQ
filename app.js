@@ -369,7 +369,7 @@ document.querySelectorAll("[data-admin-tab]").forEach((button) => {
 $("loginBtn").addEventListener("click", async () => {
   try {
     await signInWithEmailAndPassword(auth, $("email").value.trim(), $("password").value);
-    msg("authMessage", "図書室に入室しました。");
+    msg("authMessage", "ログインしました。");
   } catch (error) {
     msg("authMessage", friendly(error));
   }
@@ -378,7 +378,7 @@ $("loginBtn").addEventListener("click", async () => {
 $("signupBtn").addEventListener("click", async () => {
   try {
     await createUserWithEmailAndPassword(auth, $("email").value.trim(), $("password").value);
-    msg("authMessage", "利用登録が完了しました。");
+    msg("authMessage", "新規登録が完了しました。");
   } catch (error) {
     msg("authMessage", friendly(error));
   }
@@ -388,7 +388,7 @@ $("logoutBtn").addEventListener("click", async () => {
   try {
     await signOut(auth);
   } catch {
-    msg("globalMessage", "退室できませんでした。通信状態を確認してください。");
+    msg("globalMessage", "ログアウトできませんでした。通信状態を確認してください。");
   }
 });
 
@@ -409,7 +409,7 @@ onAuthStateChanged(auth, async (user) => {
     return;
   }
 
-  $("userLabel").textContent = user.email || "在室中";
+  $("userLabel").textContent = user.email || "ログイン中";
   $("logoutBtn").classList.remove("hidden");
 
   try {
@@ -428,7 +428,7 @@ onAuthStateChanged(auth, async (user) => {
         renderLearningLibrary();
         renderReviewCount();
       }, () => {
-        msg("globalMessage", "蔵書を読み込めませんでした。データベースの読み取りルールを確認してください。");
+        msg("globalMessage", "問題データを読み込めませんでした。データベースの読み取りルールを確認してください。");
       });
     }
 
@@ -458,7 +458,7 @@ function renderStats() {
 
 function renderReviewCount() {
   const mistakeIds = Object.keys(profile.mistakes || {}).filter((id) => questions[id]);
-  msg("reviewCount", `${mistakeIds.length}問にしおりが挟まっています。`);
+  msg("reviewCount", `復習対象の問題が ${mistakeIds.length}問あります。`);
 }
 
 function renderHistory() {
@@ -475,7 +475,7 @@ function renderHistory() {
         </div>
       `;
     }).join("")
-    : "まだ学習台帳に記録はありません。";
+    : "まだ学習記録はありません。";
 }
 
 // --- Quiz Setup & Category + Numbering Filter + Spine Bar ---
@@ -503,8 +503,8 @@ function renderQuizSpineBar() {
 
   bar.classList.remove("hidden");
   const chips = [
-    `<span class="quiz-spine-label">📚 巻数を選ぶ：</span>`,
-    `<button type="button" class="spine-chip ${selectedNum === "all" ? "active" : ""}" data-quiz-num="all">全巻（${info.total}問）</button>`,
+    `<span class="quiz-spine-label">📚 ナンバーを選ぶ：</span>`,
+    `<button type="button" class="spine-chip ${selectedNum === "all" ? "active" : ""}" data-quiz-num="all">すべて（${info.total}問）</button>`,
     ...info.numbers.map((n) => `
       <button type="button" class="spine-chip ${selectedNum === String(n) ? "active" : ""}" data-quiz-num="${n}">#${n}（${info.numberCounts[n]}問）</button>
     `)
@@ -537,14 +537,14 @@ function updateQuizFilterSummary() {
   const reviewMatched = matched.filter((item) => Boolean(profile.mistakes?.[item.id]));
 
   const scopeLabel = selectedCat === "all"
-    ? "すべての蔵書"
+    ? "すべての問題"
     : selectedNum === "all"
-      ? `${selectedCat}（全巻）`
+      ? `${selectedCat}（すべて）`
       : selectedNum === "none"
         ? `${selectedCat}（ナンバーなし）`
         : `${selectedCat} #${selectedNum}`;
 
-  msg("quizFilterSummary", `選択中「${scopeLabel}」：対象 ${matched.length}問（うち復習しおり ${reviewMatched.length}問）`);
+  msg("quizFilterSummary", `選択中「${scopeLabel}」：対象 ${matched.length}問（うち復習対象 ${reviewMatched.length}問）`);
   renderQuizSpineBar();
 }
 
@@ -557,7 +557,7 @@ function renderCategoryOptions() {
   select.replaceChildren();
   const allOption = document.createElement("option");
   allOption.value = "all";
-  allOption.textContent = `すべての蔵書（全${getAllEnrichedQuestions().length}問）`;
+  allOption.textContent = `すべてのカテゴリ（全${getAllEnrichedQuestions().length}問）`;
   select.appendChild(allOption);
 
   categories.forEach((category) => {
@@ -589,7 +589,7 @@ $("quizNumberSelect")?.addEventListener("change", () => {
   updateQuizFilterSummary();
 });
 
-// --- Library Bookshelf & Category + Numbering Filter ---
+// --- Bookshelf & Category + Numbering Filter ---
 function renderLibraryBookshelf() {
   const container = $("libraryBookshelf");
   if (!container) return;
@@ -602,16 +602,16 @@ function renderLibraryBookshelf() {
   if (!categories.length) {
     container.innerHTML = `
       <div class="bookshelf-cabinet-header">
-        <span class="bookshelf-cabinet-title">📚 図書室の蔵書棚</span>
-        <span class="bookshelf-cabinet-hint">書庫管理から問題を追加すると、ここに本が並びます</span>
+        <span class="bookshelf-cabinet-title">📚 問題集一覧</span>
+        <span class="bookshelf-cabinet-hint">問題管理から問題を追加すると、ここに並びます</span>
       </div>
-      <div class="bookshelf-empty">まだ本棚に並んでいる本がありません。</div>
+      <div class="bookshelf-empty">まだ登録されている問題がありません。</div>
       <div class="bookshelf-plank"></div>
     `;
     return;
   }
 
-  const shelvesHtml = categories.map((cat, catIdx) => {
+  const shelvesHtml = categories.map((cat) => {
     const info = statsMap[cat];
     const numKeys = Object.keys(info.numberCounts).map(Number).sort((a, b) => a - b);
     const isCatSelected = activeCat === cat;
@@ -662,7 +662,7 @@ function renderLibraryBookshelf() {
             class="shelf-series-btn ${isCatSelected && activeNum === "all" ? "is-active-series" : ""}"
             data-shelf-cat="${escapeHtml(cat)}"
             data-shelf-num="all"
-            title="「${escapeHtml(cat)}」の全巻を表示"
+            title="「${escapeHtml(cat)}」のすべてを表示"
           >
             <span>📖 ${escapeHtml(cat)}</span>
             <span class="small">（全${info.total}問）</span>
@@ -678,8 +678,8 @@ function renderLibraryBookshelf() {
 
   container.innerHTML = `
     <div class="bookshelf-cabinet-header">
-      <span class="bookshelf-cabinet-title">📚 図書室の蔵書棚（背表紙をクリックして本を開く）</span>
-      <span class="bookshelf-cabinet-hint">タイトル札で全巻表示・背表紙で巻数（#1, #2...）指定</span>
+      <span class="bookshelf-cabinet-title">📚 問題集一覧（背表紙をクリックして表示）</span>
+      <span class="bookshelf-cabinet-hint">タイトルで全件表示・背表紙でナンバー（#1, #2...）指定</span>
     </div>
     ${shelvesHtml}
   `;
@@ -714,7 +714,7 @@ function renderLearningLibrary() {
   select.replaceChildren();
   const placeholder = document.createElement("option");
   placeholder.value = "";
-  placeholder.textContent = "作品・カテゴリを選択してください";
+  placeholder.textContent = "カテゴリを選択してください";
   select.appendChild(placeholder);
 
   categories.forEach((category) => {
@@ -745,8 +745,8 @@ function renderLearningLibraryList() {
 
   if (!category) {
     msg("libraryCount", questions && Object.keys(questions).length
-      ? "上の本棚の背表紙をクリックするか、作品・カテゴリを選択してください。"
-      : "まだ本棚に問題が登録されていません。");
+      ? "上の背表紙をクリックするか、カテゴリを選択してください。"
+      : "まだ問題が登録されていません。");
     list.replaceChildren();
     return;
   }
@@ -760,7 +760,7 @@ function renderLearningLibraryList() {
     });
 
   const filterTitle = numberFilter === "all"
-    ? `📖 ${category}（全巻）`
+    ? `📖 ${category}（すべて）`
     : numberFilter === "none"
       ? `📖 ${category}（ナンバーなし）`
       : `📖 ${category} #${numberFilter}`;
@@ -768,7 +768,7 @@ function renderLearningLibraryList() {
   msg("libraryCount", `${filterTitle}：収録 ${matched.length}問`);
 
   if (!matched.length) {
-    list.textContent = "この巻に一致する問題はありません。";
+    list.textContent = "このナンバーに一致する問題はありません。";
     return;
   }
 
@@ -821,8 +821,8 @@ function start(mode) {
 
   if (!currentSet.length) {
     msg("qText", mode === "review"
-      ? "選択した本・巻数にしおりを挟んだ復習問題はありません。"
-      : "この本・巻数にはまだ問題が収録されていません。");
+      ? "選択した範囲に復習対象の問題はありません。"
+      : "この範囲にはまだ問題が登録されていません。");
     $("qCategory").textContent = "";
     $("qCounter").textContent = "";
     $("answerInput").value = "";
@@ -843,7 +843,7 @@ function showQuestion() {
   const meta = question._meta || parseQuestionMeta(question);
   answered = false;
   $("qCategory").textContent = `📖 ${meta.displayCategory}`;
-  $("qCounter").textContent = `${currentIndex + 1} / ${currentSet.length} ページ`;
+  $("qCounter").textContent = `${currentIndex + 1} / ${currentSet.length} 問`;
   $("quizProgress").style.width = `${Math.round((currentIndex / currentSet.length) * 100)}%`;
   $("qText").textContent = question.question || "";
   $("answerInput").value = "";
@@ -868,7 +868,7 @@ $("checkBtn").addEventListener("click", async () => {
   const meta = question._meta || parseQuestionMeta(question);
   const userAnswer = $("answerInput").value;
   if (!userAnswer.trim()) {
-    msg("globalMessage", "解答を書き込んでください。");
+    msg("globalMessage", "解答を入力してください。");
     return;
   }
 
@@ -882,7 +882,7 @@ $("checkBtn").addEventListener("click", async () => {
   feedback.classList.remove("hidden", "good", "bad");
   feedback.classList.add(correct ? "good" : "bad");
   feedback.innerHTML = `
-    <b>${correct ? "✓ 正解！" : "🔖 不正解（しおりを挟みました）"}</b><br>
+    <b>${correct ? "✓ 正解！" : "🔖 不正解（復習リストに追加しました）"}</b><br>
     正解：${escapeHtml(question.answer)}
     ${question.explanation ? `<br>解説：${escapeHtml(question.explanation)}` : ""}
   `;
@@ -910,8 +910,8 @@ $("checkBtn").addEventListener("click", async () => {
 $("nextBtn").addEventListener("click", () => {
   currentIndex += 1;
   if (currentIndex >= currentSet.length) {
-    msg("qText", "この巻の読書は終了です！お疲れさまでした。");
-    $("qCounter").textContent = "読了";
+    msg("qText", "すべての問題が終了しました！お疲れさまでした。");
+    $("qCounter").textContent = "完了";
     $("quizProgress").style.width = "100%";
     $("qCategory").textContent = "";
     $("answerInput").value = "";
@@ -923,7 +923,7 @@ $("nextBtn").addEventListener("click", () => {
   showQuestion();
 });
 
-// --- Gemini API Configuration (A案: localStorage管理) ---
+// --- Gemini API Configuration ---
 function getStoredGeminiKey() {
   try {
     return localStorage.getItem(GEMINI_KEY_STORAGE) || "";
@@ -1052,7 +1052,7 @@ function updateAutoIncrementLabel(targetKey) {
   msg(nState.autoLabelId, `${nState.autoLabelPrefix}（#${nextVal}）に更新する`);
 
   if (targetKey === "pdf") {
-    msg("pdfTargetBadge", `配架先：${getFullTargetLabel("pdf")}`);
+    msg("pdfTargetBadge", `登録先：${getFullTargetLabel("pdf")}`);
   }
 }
 
@@ -1074,7 +1074,7 @@ function syncNumberingUIForTarget(targetKey, { preserveManualValue = false } = {
       const rangeStr = info.numbers.length === 1
         ? `#${info.numbers[0]}`
         : `#${info.numbers[0]}〜#${info.numbers[info.numbers.length - 1]}`;
-      statusPill.textContent = `配架済み: ${rangeStr}（次: #${info.nextNumber}）`;
+      statusPill.textContent = `登録済み: ${rangeStr}（次: #${info.nextNumber}）`;
     } else {
       statusPill.textContent = "ナンバー未登録（初回: #1）";
     }
@@ -1095,7 +1095,7 @@ function syncNumberingUIForTarget(targetKey, { preserveManualValue = false } = {
     info.numbers.forEach((n) => {
       const opt = document.createElement("option");
       opt.value = String(n);
-      opt.textContent = `#${n}（${info.numberCounts[n]}問収録済み）`;
+      opt.textContent = `#${n}（${info.numberCounts[n]}問登録済み）`;
       existingSelect.appendChild(opt);
     });
 
@@ -1122,7 +1122,7 @@ function setNumberInputMode(targetKey, mode) {
 
   $(nState.panelId)?.classList.toggle("hidden", mode !== "numbered");
   if (targetKey === "pdf") {
-    msg("pdfTargetBadge", `配架先：${getFullTargetLabel("pdf")}`);
+    msg("pdfTargetBadge", `登録先：${getFullTargetLabel("pdf")}`);
   }
 }
 
@@ -1211,7 +1211,7 @@ function updateCategoryDuplicateHint(targetKey) {
 
   const matched = getSortedBaseCategories().find((cat) => normalize(cat) === normalize(rawValue));
   if (matched) {
-    hint.textContent = `※ 既存の本棚「${matched}」と同名のため、この作品に追加されます。`;
+    hint.textContent = `※ 既存のカテゴリ「${matched}」と同名のため、このカテゴリに追加されます。`;
     hint.classList.remove("hidden");
   } else {
     hint.classList.add("hidden");
@@ -1508,7 +1508,7 @@ $("aiCompleteBtn")?.addEventListener("click", async () => {
 
     if (filledNames.length) {
       aiUndoSnapshot = snapshotBefore;
-      msg("adminMessage", `AIで「${filledNames.join("・")}」を補完しました。内容を確認して本棚へ登録してください。`);
+      msg("adminMessage", `AIで「${filledNames.join("・")}」を補完しました。内容を確認して登録してください。`);
     } else {
       msg("adminMessage", "補完できる新しい内容がありませんでした。");
     }
@@ -1575,7 +1575,7 @@ $("addQuestionBtn").addEventListener("click", async () => {
     const savedLabel = numberVal !== null
       ? (category ? `${category} #${numberVal}` : `#${numberVal}`)
       : category;
-    msg("adminMessage", savedLabel ? `本棚「${savedLabel}」に問題を配架しました。` : "本棚に問題を配架しました。");
+    msg("adminMessage", savedLabel ? `「${savedLabel}」に問題を登録しました。` : "問題を登録しました。");
   } catch {
     msg("adminMessage", "登録できませんでした。管理者設定とデータベースルールを確認してください。");
   }
@@ -1748,7 +1748,7 @@ function updatePdfGenerateButtonState() {
   if (pdfGenerating) {
     btn.disabled = true;
     btn.classList.add("is-loading");
-    label.textContent = "製本・高速生成中...";
+    label.textContent = "AIで高速生成中...";
     return;
   }
 
@@ -1974,12 +1974,12 @@ function updatePdfSelectedSummary() {
   const selectedCount = pdfGeneratedDrafts.filter((item) => item.checked && item.question.trim() && item.answer.trim()).length;
   const totalCount = pdfGeneratedDrafts.length;
   msg("pdfSelectedSummary", `${totalCount}問中 ${selectedCount}問を選択中`);
-  msg("pdfTargetBadge", `配架先：${getFullTargetLabel("pdf")}`);
+  msg("pdfTargetBadge", `登録先：${getFullTargetLabel("pdf")}`);
 
   const registerBtn = $("registerPdfQuestionsBtn");
   if (registerBtn) {
     registerBtn.disabled = selectedCount === 0;
-    registerBtn.textContent = `選択した問題を本棚へ一括登録（${selectedCount}問）`;
+    registerBtn.textContent = `選択した問題を一括登録（${selectedCount}問）`;
   }
 }
 
@@ -1991,7 +1991,7 @@ function appendSingleDraftCard(container, item, index) {
     <div class="pdf-gen-card-top">
       <label class="pdf-check-label">
         <input type="checkbox" data-draft-check="${index}" ${item.checked ? "checked" : ""}>
-        <span>第 ${String(index + 1).padStart(2, "0")} 問を収録対象に含める</span>
+        <span>第 ${String(index + 1).padStart(2, "0")} 問を登録対象に含める</span>
       </label>
       <button type="button" class="danger pdf-remove-draft" data-draft-remove="${index}">除外</button>
     </div>
@@ -2106,7 +2106,7 @@ $("generateFromPdfBtn")?.addEventListener("click", async () => {
     const extractSec = ((performance.now() - startedAt) / 1000).toFixed(2);
 
     if (extracted.mode === "text") {
-      msg("pdfGenerateStatus", `テキスト抽出完了（${extracted.extractedPages}/${extracted.totalPages}ページ・${extractSec}秒）→ AI製本中...`);
+      msg("pdfGenerateStatus", `テキスト抽出完了（${extracted.extractedPages}/${extracted.totalPages}ページ・${extractSec}秒）→ AI生成中...`);
     } else {
       msg("pdfGenerateStatus", "スキャンPDFとして直接解析中（少しお待ちください）...");
     }
@@ -2135,7 +2135,7 @@ $("generateFromPdfBtn")?.addEventListener("click", async () => {
     pdfGeneratedDrafts = finalDrafts;
     renderPdfGeneratedList();
     const totalSec = ((performance.now() - startedAt) / 1000).toFixed(1);
-    msg("pdfGenerateStatus", `${finalDrafts.length}問の生成が完了しました（所要時間：${totalSec}秒）！ゲラを確認して本棚へ登録してください。`);
+    msg("pdfGenerateStatus", `${finalDrafts.length}問の生成が完了しました（所要時間：${totalSec}秒）！内容を確認して一括登録してください。`);
   } catch (error) {
     msg("pdfGenerateStatus", error.message || "PDFからの問題生成中にエラーが発生しました。");
   } finally {
@@ -2185,7 +2185,7 @@ $("registerPdfQuestionsBtn")?.addEventListener("click", async () => {
 
   const btn = $("registerPdfQuestionsBtn");
   btn.disabled = true;
-  btn.textContent = "配架中...";
+  btn.textContent = "登録中...";
 
   try {
     await update(ref(db), updates);
@@ -2207,9 +2207,9 @@ $("registerPdfQuestionsBtn")?.addEventListener("click", async () => {
     }
 
     const savedLabel = numberVal !== null
-      ? (category ? `本棚「${category} #${numberVal}」に` : `「#${numberVal}」に`)
-      : (category ? `本棚「${category}」に` : "未分類として");
-    msg("pdfGenerateStatus", `${savedLabel} ${toRegister.length}問を一括配架しました！`);
+      ? (category ? `「${category} #${numberVal}」に` : `「#${numberVal}」に`)
+      : (category ? `「${category}」に` : "未分類として");
+    msg("pdfGenerateStatus", `${savedLabel} ${toRegister.length}問を一括登録しました！`);
   } catch {
     msg("pdfGenerateStatus", "一括登録できませんでした。管理者設定とデータベースルールを確認してください。");
     updatePdfSelectedSummary();
@@ -2227,7 +2227,7 @@ function renderAdminCategoryOptions() {
   select.replaceChildren();
   const allOption = document.createElement("option");
   allOption.value = "all";
-  allOption.textContent = `すべての蔵書（全${getAllEnrichedQuestions().length}問）`;
+  allOption.textContent = `すべてのカテゴリ（全${getAllEnrichedQuestions().length}問）`;
   select.appendChild(allOption);
 
   categories.forEach((category) => {
@@ -2268,7 +2268,7 @@ function renderAdminList() {
   );
 
   const filterBadge = selectedCategory === "all"
-    ? (selectedNumber === "all" ? "全蔵書" : selectedNumber === "none" ? "ナンバーなし" : `ナンバー #${selectedNumber}`)
+    ? (selectedNumber === "all" ? "全件" : selectedNumber === "none" ? "ナンバーなし" : `ナンバー #${selectedNumber}`)
     : (selectedNumber === "all" ? selectedCategory : selectedNumber === "none" ? `${selectedCategory}・ナンバーなし` : `${selectedCategory} #${selectedNumber}`);
 
   msg("adminQuestionCount", `${list.length}問を表示中（${filterBadge}）`);
@@ -2276,21 +2276,21 @@ function renderAdminList() {
   const bulkDeleteButton = $("deleteCategoryBtn");
   bulkDeleteButton.disabled = selectedCategory === "all" || list.length === 0;
   if (selectedCategory === "all") {
-    bulkDeleteButton.textContent = "作品を選択すると一括削除できます";
+    bulkDeleteButton.textContent = "カテゴリを選択すると一括削除できます";
   } else {
     const targetName = selectedNumber === "all"
       ? selectedCategory
       : selectedNumber === "none"
         ? `${selectedCategory}（ナンバーなし）`
         : `${selectedCategory} #${selectedNumber}`;
-    bulkDeleteButton.textContent = `「${targetName}」の蔵書をすべて削除（${list.length}問）`;
+    bulkDeleteButton.textContent = `「${targetName}」の問題をすべて削除（${list.length}問）`;
   }
 
   const container = $("questionList");
   if (!list.length) {
     container.textContent = selectedCategory === "all" && selectedNumber === "all"
-      ? "書庫に登録された問題はありません。"
-      : "この条件に一致する蔵書はありません。";
+      ? "登録された問題はありません。"
+      : "この条件に一致する問題はありません。";
     return;
   }
 
@@ -2300,7 +2300,7 @@ function renderAdminList() {
       <div class="admin-question-body">
         <div class="admin-question-detail"><b>正解</b><p>${escapeHtml(item.answer || "解答は登録されていません。")}</p></div>
         <div class="admin-question-detail"><b>解説</b><p>${escapeHtml(item.explanation || "解説は登録されていません。")}</p></div>
-        <div class="admin-question-actions"><button class="danger" data-delete="${escapeHtml(item.id)}" type="button">書庫から削除</button></div>
+        <div class="admin-question-actions"><button class="danger" data-delete="${escapeHtml(item.id)}" type="button">削除</button></div>
       </div>
     </details>
   `).join("");
@@ -2311,11 +2311,11 @@ function renderAdminList() {
       const question = questions[button.dataset.delete];
       if (!question) return;
       const title = String(question.question || "この問題").slice(0, 60);
-      if (!confirm(`次の問題を書庫から削除しますか？\n\n${title}\n\nこの操作は取り消せません。`)) return;
+      if (!confirm(`次の問題を削除しますか？\n\n${title}\n\nこの操作は取り消せません。`)) return;
       button.disabled = true;
       try {
         await remove(ref(db, `questions/${button.dataset.delete}`));
-        msg("adminManageMessage", "書庫から問題を削除しました。");
+        msg("adminManageMessage", "問題を削除しました。");
       } catch {
         button.disabled = false;
         msg("adminManageMessage", "削除できませんでした。管理者設定とデータベースルールを確認してください。");
@@ -2347,13 +2347,13 @@ $("deleteCategoryBtn").addEventListener("click", async () => {
   if (!matched.length) return;
 
   const targetName = selectedNumber === "all"
-    ? `作品「${category}」`
+    ? `カテゴリ「${category}」`
     : selectedNumber === "none"
       ? `「${category}（ナンバーなし）」`
       : `「${category} #${selectedNumber}」`;
 
   const confirmed = confirm(
-    `${targetName}に収録されている${matched.length}問をすべて削除しますか？\n\nこの操作は取り消せません。`
+    `${targetName}に登録されている${matched.length}問をすべて削除しますか？\n\nこの操作は取り消せません。`
   );
   if (!confirmed) return;
 

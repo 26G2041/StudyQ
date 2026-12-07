@@ -69,8 +69,17 @@
       </div>
       <div class="quiz-setup card">
         <div class="setup-heading"><div><span class="step-label">STEP 01</span><h2>学習範囲を選ぶ</h2></div><span class="setup-icon">⌖</span></div>
-        <label for="quizCategorySelect">出題カテゴリ</label>
-        <select id="quizCategorySelect"><option value="all">すべてのカテゴリ</option></select>
+        <div class="filter-grid-2">
+          <div>
+            <label for="quizCategorySelect">出題カテゴリ</label>
+            <select id="quizCategorySelect"><option value="all">すべてのカテゴリ</option></select>
+          </div>
+          <div>
+            <label for="quizNumberSelect">ナンバリング絞り込み</label>
+            <select id="quizNumberSelect" disabled><option value="all">すべてのナンバー</option></select>
+          </div>
+        </div>
+        <p id="quizFilterSummary" class="filter-summary-text" aria-live="polite">対象：0問</p>
         <div class="quiz-mode-row">
           <button id="startQuizBtn" class="primary-action" type="button">ランダム出題を開始 <span>→</span></button>
           <button id="startReviewBtn" class="secondary" type="button">間違いを復習</button>
@@ -90,11 +99,18 @@
         <div id="feedback" class="feedback hidden" role="status"></div>
       </div>
     </section>
+
     <section id="library" class="tab card hidden">
-      <div class="page-intro compact-intro"><p class="eyebrow">KNOWLEDGE LIBRARY</p><h1>問題集</h1><p class="muted">カードを開くと、正解と解説を確認できます。</p></div>
+      <div class="page-intro compact-intro"><p class="eyebrow">KNOWLEDGE LIBRARY</p><h1>問題集</h1><p class="muted">カテゴリとナンバリング（#1, #2...）で絞り込み、カードを開いて正解と解説を確認できます。</p></div>
       <div class="library-toolbar">
-        <label for="libraryCategorySelect">カテゴリ</label>
-        <select id="libraryCategorySelect"><option value="">カテゴリを選択してください</option></select>
+        <div>
+          <label for="libraryCategorySelect">カテゴリ</label>
+          <select id="libraryCategorySelect"><option value="">カテゴリを選択してください</option></select>
+        </div>
+        <div>
+          <label for="libraryNumberSelect">ナンバリング</label>
+          <select id="libraryNumberSelect" disabled><option value="all">すべてのナンバー</option></select>
+        </div>
       </div>
       <p id="libraryCount" class="library-count" aria-live="polite">カテゴリを選択してください。</p>
       <div id="learningLibraryList" class="learning-library-list"></div>
@@ -103,6 +119,7 @@
     <section id="review" class="tab card hidden">
       <h2>間違えた問題の復習</h2><p class="muted">過去に間違えた問題を出題します。</p><p id="reviewCount"></p><button id="startReviewBtnLegacy">復習を始める</button>
     </section>
+
     <section id="history" class="tab card hidden">
       <h2>学習記録</h2>
       <div class="statgrid">
@@ -121,7 +138,7 @@
         <button type="button" class="secondary" data-admin-tab="adminPdf">✦ PDFから生成</button>
       </div>
       <h2>新しい問題を追加</h2>
-      <p class="muted">新しい問題を1問ずつ登録します。問題または解答を入力すると「AIで補完」から残りの項目を自動生成できます。</p>
+      <p class="muted">新しい問題を1問ずつ登録します。カテゴリに「#1」「#2」のようなナンバリングを付けて管理できます。</p>
 
       <details id="aiConfigBox" class="ai-config-box">
         <summary>
@@ -155,7 +172,7 @@
 
       <div class="category-field">
         <div class="category-field-header">
-          <label id="categoryFieldLabel" for="existingCategorySelect">カテゴリ</label>
+          <label id="categoryFieldLabel" for="existingCategorySelect">カテゴリ（作品・科目）</label>
           <div class="segment-switch" role="tablist" aria-label="カテゴリの指定方法">
             <button type="button" class="segment-option active" data-category-target="add" data-category-mode="existing" role="tab" aria-selected="true">既存から選択</button>
             <button type="button" class="segment-option" data-category-target="add" data-category-mode="new" role="tab" aria-selected="false">＋ 新規作成</button>
@@ -171,6 +188,36 @@
         <div id="newCategoryPanel" class="hidden">
           <input id="newCategory" placeholder="新しいカテゴリ名を入力（例：英単語）" autocomplete="off">
           <p id="categoryDuplicateHint" class="field-hint hidden" role="status"></p>
+        </div>
+      </div>
+
+      <div class="numbering-field">
+        <div class="category-field-header">
+          <div class="numbering-label-group">
+            <label for="addNumberInput">ナンバリング（巻数・回）</label>
+            <span id="addNumberStatusPill" class="number-info-pill">初回: #1</span>
+          </div>
+          <div class="segment-switch" role="tablist" aria-label="ナンバリングの有無">
+            <button type="button" class="segment-option active" data-number-target="add" data-number-mode="numbered" role="tab" aria-selected="true"># ナンバーあり</button>
+            <button type="button" class="segment-option" data-number-target="add" data-number-mode="none" role="tab" aria-selected="false">ナンバーなし</button>
+          </div>
+        </div>
+
+        <div id="addNumberPanel" class="numbering-panel">
+          <div class="numbering-controls-row">
+            <div class="hash-input-wrap">
+              <span class="hash-prefix" aria-hidden="true">#</span>
+              <input id="addNumberInput" type="number" min="1" step="1" value="1" aria-label="ナンバー">
+            </div>
+            <button id="addSetNextNumberBtn" type="button" class="secondary small-btn">次のナンバー (#1)</button>
+            <select id="addExistingNumberSelect" class="existing-num-select hidden" aria-label="既存のナンバーから選択">
+              <option value="">既存ナンバーから選ぶ...</option>
+            </select>
+          </div>
+          <label class="checkbox-inline">
+            <input id="addAutoIncrementCheck" type="checkbox" checked>
+            <span id="addAutoIncrementLabel">登録後、自動で次のナンバー（#2）に更新する</span>
+          </label>
         </div>
       </div>
 
@@ -206,7 +253,7 @@
         <button type="button" class="active" data-admin-tab="adminPdf">✦ PDFから生成</button>
       </div>
       <h2>PDF資料から問題を一括生成</h2>
-      <p class="muted">ブラウザ内でPDFテキストを高速抽出し、指定プロンプトに沿って1問1答をリアルタイム生成します。</p>
+      <p class="muted">ブラウザ内でPDFテキストを高速抽出し、指定カテゴリとナンバリング（#1, #2...）に1問1答をリアルタイム生成します。</p>
 
       <div id="pdfApiKeyNotice" class="pdf-api-notice hidden">
         <span>⚠ Gemini APIキーが未設定です。「問題を追加」タブの「Gemini API設定」からキーを保存してください。</span>
@@ -234,11 +281,11 @@
       </div>
 
       <div class="pdf-step-card">
-        <div class="pdf-step-head"><span class="step-badge">STEP 2</span><h3>登録先カテゴリと生成条件</h3></div>
+        <div class="pdf-step-head"><span class="step-badge">STEP 2</span><h3>登録先カテゴリ・ナンバリングと生成条件</h3></div>
 
         <div class="category-field">
           <div class="category-field-header">
-            <label id="pdfCategoryFieldLabel" for="pdfExistingCategorySelect">登録先カテゴリ</label>
+            <label id="pdfCategoryFieldLabel" for="pdfExistingCategorySelect">登録先カテゴリ（作品・科目）</label>
             <div class="segment-switch" role="tablist" aria-label="PDF生成問題のカテゴリ指定方法">
               <button type="button" class="segment-option active" data-category-target="pdf" data-category-mode="existing" role="tab" aria-selected="true">既存から選択</button>
               <button type="button" class="segment-option" data-category-target="pdf" data-category-mode="new" role="tab" aria-selected="false">＋ 新規作成</button>
@@ -252,8 +299,38 @@
           </div>
 
           <div id="pdfNewCategoryPanel" class="hidden">
-            <input id="pdfNewCategory" placeholder="新しいカテゴリ名を入力（例：情報処理試験 第1章）" autocomplete="off">
+            <input id="pdfNewCategory" placeholder="新しいカテゴリ名を入力（例：情報処理試験）" autocomplete="off">
             <p id="pdfCategoryDuplicateHint" class="field-hint hidden" role="status"></p>
+          </div>
+        </div>
+
+        <div class="numbering-field">
+          <div class="category-field-header">
+            <div class="numbering-label-group">
+              <label for="pdfNumberInput">登録先ナンバリング（巻数・回）</label>
+              <span id="pdfNumberStatusPill" class="number-info-pill">初回: #1</span>
+            </div>
+            <div class="segment-switch" role="tablist" aria-label="PDF問題のナンバリングの有無">
+              <button type="button" class="segment-option active" data-number-target="pdf" data-number-mode="numbered" role="tab" aria-selected="true"># ナンバーあり</button>
+              <button type="button" class="segment-option" data-number-target="pdf" data-number-mode="none" role="tab" aria-selected="false">ナンバーなし</button>
+            </div>
+          </div>
+
+          <div id="pdfNumberPanel" class="numbering-panel">
+            <div class="numbering-controls-row">
+              <div class="hash-input-wrap">
+                <span class="hash-prefix" aria-hidden="true">#</span>
+                <input id="pdfNumberInput" type="number" min="1" step="1" value="1" aria-label="PDF登録ナンバー">
+              </div>
+              <button id="pdfSetNextNumberBtn" type="button" class="secondary small-btn">次のナンバー (#1)</button>
+              <select id="pdfExistingNumberSelect" class="existing-num-select hidden" aria-label="既存のナンバーから選択">
+                <option value="">既存ナンバーから選ぶ...</option>
+              </select>
+            </div>
+            <label class="checkbox-inline">
+              <input id="pdfAutoIncrementCheck" type="checkbox" checked>
+              <span id="pdfAutoIncrementLabel">一括登録後、自動で次のナンバー（#2）に更新する</span>
+            </label>
           </div>
         </div>
 
@@ -316,7 +393,10 @@
         <div id="pdfGeneratedList" class="pdf-generated-list"></div>
 
         <div class="pdf-register-bar">
-          <span id="pdfSelectedSummary" class="muted">0問を選択中</span>
+          <div>
+            <span id="pdfTargetBadge" class="pill">登録先：未分類</span>
+            <span id="pdfSelectedSummary" class="muted">0問を選択中</span>
+          </div>
           <button id="registerPdfQuestionsBtn" type="button" class="primary-action">選択した問題をまとめて登録（0問）</button>
         </div>
       </div>
@@ -330,11 +410,21 @@
         <button type="button" class="secondary" data-admin-tab="adminPdf">✦ PDFから生成</button>
       </div>
       <h2>登録済み問題</h2>
-      <p class="muted">カテゴリで絞り込み、問題・解答・解説を確認できます。不要な問題は個別またはカテゴリ単位で削除できます。</p>
-      <label for="adminCategorySelect">表示するカテゴリ</label>
-      <select id="adminCategorySelect">
-        <option value="all">すべてのカテゴリ</option>
-      </select>
+      <p class="muted">カテゴリとナンバリング（#1, #2...）で絞り込み、問題・解答・解説の確認や削除ができます。</p>
+      <div class="filter-grid-2">
+        <div>
+          <label for="adminCategorySelect">表示するカテゴリ</label>
+          <select id="adminCategorySelect">
+            <option value="all">すべてのカテゴリ</option>
+          </select>
+        </div>
+        <div>
+          <label for="adminNumberSelect">ナンバリング絞り込み</label>
+          <select id="adminNumberSelect" disabled>
+            <option value="all">すべてのナンバー</option>
+          </select>
+        </div>
+      </div>
       <div class="admin-manage-summary">
         <span id="adminQuestionCount" class="muted" aria-live="polite">0問</span>
         <button id="deleteCategoryBtn" class="danger" type="button" disabled>このカテゴリの問題をすべて削除</button>
@@ -342,8 +432,6 @@
       <p id="adminManageMessage" class="muted" role="status"></p>
       <div id="questionList" class="admin-question-list"></div>
     </section>
-
-
   </section>
   <p id="globalMessage" class="muted" role="status"></p>
 </main>

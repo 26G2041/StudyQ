@@ -61,6 +61,31 @@ const categoryStates = {
   }
 };
 
+const numberStates = {
+  add: {
+    mode: "numbered",
+    panelId: "addNumberPanel",
+    inputId: "addNumberInput",
+    nextBtnId: "addSetNextNumberBtn",
+    existingSelectId: "addExistingNumberSelect",
+    statusPillId: "addNumberStatusPill",
+    autoCheckId: "addAutoIncrementCheck",
+    autoLabelId: "addAutoIncrementLabel",
+    autoLabelPrefix: "登録後、自動で次のナンバー"
+  },
+  pdf: {
+    mode: "numbered",
+    panelId: "pdfNumberPanel",
+    inputId: "pdfNumberInput",
+    nextBtnId: "pdfSetNextNumberBtn",
+    existingSelectId: "pdfExistingNumberSelect",
+    statusPillId: "pdfNumberStatusPill",
+    autoCheckId: "pdfAutoIncrementCheck",
+    autoLabelId: "pdfAutoIncrementLabel",
+    autoLabelPrefix: "一括登録後、自動で次のナンバー"
+  }
+};
+
 let aiGenerating = false;
 let aiUndoSnapshot = null;
 
@@ -88,6 +113,196 @@ const stats = () => {
     rate: records.length ? Math.round(correct / records.length * 100) : 0
   };
 };
+
+// --- Category & Numbering (#1, #2...) Helpers ---
+function parseQuestionMeta(question) {
+  const rawCat = String(question?.category || "").trim();
+  const rawNum = question?.number;
+
+  if (rawNum !== undefined && rawNum !== null && rawNum !== "") {
+    const parsedNum = Number(rawNum);
+    if (Number.isInteger(parsedNum) && parsedNum > 0) {
+      const cleanCat = rawCat.replace(/\s*#\d+$/, "").trim();
+      return {
+        category: cleanCat,
+        number: parsedNum,
+        numberLabel: `#${parsedNum}`,
+        displayCategory: cleanCat ? `${cleanCat} #${parsedNum}` : `#${parsedNum}`
+      };
+    }
+  }
+
+  // Backward compatibility: parse trailing "#N" if manually entered in category previously
+  const legacyMatch = rawCat.match(/^(.*?)\s*#(\d+)$/);
+  if (legacyMatch) {
+    const cleanCat = legacyMatch[1].trim();
+    const parsedNum = Number(legacyMatch[2]);
+    if (Number.isInteger(parsedNum) && parsedNum > 0) {
+      return {
+        category: cleanCat,
+        number: parsedNum,
+        numberLabel: `#${parsedNum}`,
+        displayCategory: cleanCat ? `${cleanCat} #${parsedNum}` : `#${parsedNum}`
+      };
+    }
+  }
+
+  return {
+    category: rawCat,
+    number: null,
+    numberLabel: "",
+    displayCategory: rawCat || "未分類"
+  };
+}
+
+function getAllEnrichedQuestions() {
+  return values(questions).map((q) => ({
+    ...q,
+    _meta: parseQuestionMeta(q)
+  }));
+}
+
+function getCategoryStatsMap() {
+  const map = {};
+  getAllEnrichedQuestions().forEach((item) => {
+    const cat = item._meta.category;
+    if (!cat) return;
+    if (!map[cat]) {
+      map[cat] = {
+        total: 0,
+        numberCounts: {},
+        unnumberedCount: 0,
+        maxNumber: 0
+      };
+    }
+    map[cat].total += 1;
+    const num = item._meta.number;
+    if (num !== null) {
+      map[cat].numberCounts[num] = (map[cat].numberCounts[num] || 0) + 1;
+      if (num > map[cat].maxNumber) map[cat].maxNumber = num;
+    } else {
+      map[cat].unnumberedCount += 1;
+    }
+  });
+  return map;
+}
+
+function getSortedBaseCategories() {
+  const statsMap = getCategoryStatsMap();
+  return Object.keys(statsMap).sort((a, b) => a.localeCompare(b, "ja"));
+}
+
+function getCategoryNumberInfo(categoryName) {
+  const cleanCat = String(categoryName || "").trim();
+  const statsMap = getCategoryStatsMap();
+  const info = statsMap[cleanCat];
+  if (!info) {
+    return {
+      total: 0,
+      numbers: [],
+      numberCounts: {},
+      unnumberedCount: 0,
+      maxNumber: 0,
+      nextNumber: 1
+    };
+  }
+  const numbers = Object.keys(info.numberCounts)
+    .map(Number)
+    .sort((a, b) => a - b);
+  return {
+    total: info.total,
+    numbers,
+    numberCounts: info.numberCounts,
+    unnumberedCount: info.unnumberedCount,
+    maxNumber: info.maxNumber,
+    nextNumber: info.maxNumber + 1
+  };
+}
+
+function matchesCategoryAndNumber(item, selectedCategory, selectedNumber) {
+  const meta = item._meta || parseQuestionMeta(item);
+  if (selectedCategory !== "all" && meta.category !== selectedCategory) {
+    return false;
+  }
+  if (!selectedNumber || selectedNumber === "all") {
+    return true;
+  }
+  if (selectedNumber === "none") {
+    return meta.number === null;
+  }
+  return meta.number === Number(selectedNumber);
+}
+
+function populateNumberFilterSelect(selectEl, categoryName, { includeWhenAll = false } = {}) {
+  if (!selectEl) return;
+  const previousValue = selectEl.value || "all";
+  selectEl.replaceChildren();
+
+  const allOpt = document.createElement("option");
+  allOpt.value = "all";
+  allOpt.textContent = "すべてのナンバー";
+  selectEl.appendChild(allOpt);
+
+  if (!categoryName || categoryName === "all") {
+    if (!includeWhenAll) {
+      selectEl.value = "all";
+      selectEl.disabled = true;
+      return;
+    }
+    // Collect global numbers across all categories
+    const globalCounts = {};
+    let globalUnnumbered = 0;
+    getAllEnrichedQuestions().forEach((item) => {
+      if (item._meta.number !== null) {
+        globalCounts[item._meta.number] = (globalCounts[item._meta.number] || 0) + 1;
+      } else {
+        globalUnnumbered += 1;
+      }
+    });
+    const nums = Object.keys(globalCounts).map(Number).sort((a, b) => a - b);
+    nums.forEach((n) => {
+      const opt = document.createElement("option");
+      opt.value = String(n);
+      opt.textContent = `#${n}（${globalCounts[n]}問）`;
+      selectEl.appendChild(opt);
+    });
+    if (globalUnnumbered > 0 && nums.length > 0) {
+      const noneOpt = document.createElement("option");
+      noneOpt.value = "none";
+      noneOpt.textContent = `ナンバーなし（${globalUnnumbered}問）`;
+      selectEl.appendChild(noneOpt);
+    }
+    selectEl.disabled = nums.length === 0;
+    if ([...selectEl.options].some((o) => o.value === previousValue)) {
+      selectEl.value = previousValue;
+    }
+    return;
+  }
+
+  const info = getCategoryNumberInfo(categoryName);
+  allOpt.textContent = `すべてのナンバー（全${info.total}問）`;
+
+  info.numbers.forEach((n) => {
+    const opt = document.createElement("option");
+    opt.value = String(n);
+    opt.textContent = `#${n}（${info.numberCounts[n]}問）`;
+    selectEl.appendChild(opt);
+  });
+
+  if (info.unnumberedCount > 0 && info.numbers.length > 0) {
+    const noneOpt = document.createElement("option");
+    noneOpt.value = "none";
+    noneOpt.textContent = `ナンバーなし（${info.unnumberedCount}問）`;
+    selectEl.appendChild(noneOpt);
+  }
+
+  selectEl.disabled = info.numbers.length === 0;
+  if ([...selectEl.options].some((o) => o.value === previousValue)) {
+    selectEl.value = previousValue;
+  } else {
+    selectEl.value = "all";
+  }
+}
 
 function formatBytes(bytes) {
   if (!bytes) return "0 B";
@@ -199,7 +414,6 @@ onAuthStateChanged(auth, async (user) => {
       questionsListenerStarted = true;
       onValue(ref(db, "questions"), (snapshot) => {
         questions = snapshot.val() || {};
-        renderAdminList();
         renderAdminCategoryOptions();
         renderAllCategorySelectors();
         renderCategoryOptions();
@@ -216,6 +430,7 @@ onAuthStateChanged(auth, async (user) => {
         profile = snapshot.val() || {};
         renderStats();
         renderReviewCount();
+        updateQuizFilterSummary();
         renderHistory();
       }, () => {
         msg("globalMessage", "学習記録を読み込めませんでした。データベースルールを確認してください。");
@@ -241,52 +456,93 @@ function renderReviewCount() {
 function renderHistory() {
   const records = attempts().slice(0, 30);
   $("historyList").innerHTML = records.length
-    ? records.map((record) => `
-      <div class="item">
-        <b>${escapeHtml(record.questionText || "問題")}</b>
-        <div class="muted">${record.correct ? "正解" : "不正解"} ・ ${new Date(record.at || Date.now()).toLocaleString("ja-JP")}</div>
-      </div>
-    `).join("")
+    ? records.map((record) => {
+      const liveQ = questions[record.questionId];
+      const catBadge = record.categoryDisplay || (liveQ ? parseQuestionMeta(liveQ).displayCategory : "");
+      return `
+        <div class="item">
+          ${catBadge ? `<span class="pill-subtle" style="margin-bottom:5px;">${escapeHtml(catBadge)}</span> ` : ""}
+          <b>${escapeHtml(record.questionText || "問題")}</b>
+          <div class="muted">${record.correct ? "正解" : "不正解"} ・ ${new Date(record.at || Date.now()).toLocaleString("ja-JP")}</div>
+        </div>
+      `;
+    }).join("")
     : "まだ学習記録はありません。";
+}
+
+// --- Quiz Setup & Category + Numbering Filter ---
+function updateQuizFilterSummary() {
+  const catSelect = $("quizCategorySelect");
+  const numSelect = $("quizNumberSelect");
+  if (!catSelect || !numSelect) return;
+
+  const selectedCat = catSelect.value || "all";
+  const selectedNum = numSelect.value || "all";
+  const matched = getAllEnrichedQuestions().filter((item) =>
+    matchesCategoryAndNumber(item, selectedCat, selectedNum)
+  );
+  const reviewMatched = matched.filter((item) => Boolean(profile.mistakes?.[item.id]));
+
+  const scopeLabel = selectedCat === "all"
+    ? "すべてのカテゴリ"
+    : selectedNum === "all"
+      ? `${selectedCat}（全ナンバー）`
+      : selectedNum === "none"
+        ? `${selectedCat}（ナンバーなし）`
+        : `${selectedCat} #${selectedNum}`;
+
+  msg("quizFilterSummary", `範囲「${scopeLabel}」：対象 ${matched.length}問（うち復習対象 ${reviewMatched.length}問）`);
 }
 
 function renderCategoryOptions() {
   const select = $("quizCategorySelect");
   const selected = select.value;
-  const categories = [...new Set(
-    values(questions)
-      .map((question) => String(question.category || "").trim())
-      .filter(Boolean)
-  )].sort((a, b) => a.localeCompare(b, "ja"));
+  const statsMap = getCategoryStatsMap();
+  const categories = Object.keys(statsMap).sort((a, b) => a.localeCompare(b, "ja"));
 
   select.replaceChildren();
   const allOption = document.createElement("option");
   allOption.value = "all";
-  allOption.textContent = "すべてのカテゴリ";
+  allOption.textContent = `すべてのカテゴリ（全${getAllEnrichedQuestions().length}問）`;
   select.appendChild(allOption);
 
   categories.forEach((category) => {
+    const info = statsMap[category];
+    const numKeys = Object.keys(info.numberCounts).map(Number).sort((a, b) => a - b);
+    const rangeTag = numKeys.length
+      ? `・#${numKeys[0]}${numKeys.length > 1 ? `〜#${numKeys[numKeys.length - 1]}` : ""}`
+      : "";
     const option = document.createElement("option");
     option.value = category;
-    option.textContent = category;
+    option.textContent = `${category}（${info.total}問${rangeTag}）`;
     select.appendChild(option);
   });
 
   if ([...select.options].some((option) => option.value === selected)) {
     select.value = selected;
   }
+
+  populateNumberFilterSelect($("quizNumberSelect"), select.value);
+  updateQuizFilterSummary();
 }
 
+$("quizCategorySelect")?.addEventListener("change", () => {
+  populateNumberFilterSelect($("quizNumberSelect"), $("quizCategorySelect").value);
+  updateQuizFilterSummary();
+});
+
+$("quizNumberSelect")?.addEventListener("change", () => {
+  updateQuizFilterSummary();
+});
+
+// --- Library Category + Numbering Filter ---
 function renderLearningLibrary() {
   const select = $("libraryCategorySelect");
   if (!select) return;
 
   const selected = select.value;
-  const categories = [...new Set(
-    values(questions)
-      .map((question) => String(question.category || "").trim())
-      .filter(Boolean)
-  )].sort((a, b) => a.localeCompare(b, "ja"));
+  const statsMap = getCategoryStatsMap();
+  const categories = Object.keys(statsMap).sort((a, b) => a.localeCompare(b, "ja"));
 
   select.replaceChildren();
   const placeholder = document.createElement("option");
@@ -295,18 +551,28 @@ function renderLearningLibrary() {
   select.appendChild(placeholder);
 
   categories.forEach((category) => {
+    const info = statsMap[category];
+    const numKeys = Object.keys(info.numberCounts).map(Number).sort((a, b) => a - b);
+    const rangeTag = numKeys.length
+      ? `・#${numKeys[0]}${numKeys.length > 1 ? `〜#${numKeys[numKeys.length - 1]}` : ""}`
+      : "";
     const option = document.createElement("option");
     option.value = category;
-    option.textContent = category;
+    option.textContent = `${category}（${info.total}問${rangeTag}）`;
     select.appendChild(option);
   });
 
-  if (categories.includes(selected)) select.value = selected;
+  if (categories.includes(selected)) {
+    select.value = selected;
+  }
+
+  populateNumberFilterSelect($("libraryNumberSelect"), select.value);
   renderLearningLibraryList();
 }
 
 function renderLearningLibraryList() {
   const category = $("libraryCategorySelect").value;
+  const numberFilter = $("libraryNumberSelect").value || "all";
   const list = $("learningLibraryList");
 
   if (!category) {
@@ -317,47 +583,64 @@ function renderLearningLibraryList() {
     return;
   }
 
-  const matched = values(questions).filter((question) =>
-    String(question.category || "").trim() === category
-  );
+  const matched = getAllEnrichedQuestions()
+    .filter((item) => matchesCategoryAndNumber(item, category, numberFilter))
+    .sort((a, b) => {
+      const na = a._meta.number ?? Number.MAX_SAFE_INTEGER;
+      const nb = b._meta.number ?? Number.MAX_SAFE_INTEGER;
+      return na - nb;
+    });
 
-  msg("libraryCount", `${category}：${matched.length}問`);
+  const filterTitle = numberFilter === "all"
+    ? `${category}`
+    : numberFilter === "none"
+      ? `${category}（ナンバーなし）`
+      : `${category} #${numberFilter}`;
+
+  msg("libraryCount", `${filterTitle}：${matched.length}問`);
 
   if (!matched.length) {
-    list.textContent = "このカテゴリには問題が登録されていません。";
+    list.textContent = "この条件に一致する問題はありません。";
     return;
   }
 
-  list.innerHTML = matched.map((question, index) => `
+  list.innerHTML = matched.map((item, index) => `
     <details class="learning-card">
       <summary>
         <span class="card-number">${String(index + 1).padStart(2, "0")}</span>
-        <span class="learning-question">${escapeHtml(question.question || "（問題文なし）")}</span>
+        <div class="learning-question-wrap">
+          ${item._meta.numberLabel ? `<span class="pill-subtle">${escapeHtml(item._meta.numberLabel)}</span>` : ""}
+          <span class="learning-question">${escapeHtml(item.question || "（問題文なし）")}</span>
+        </div>
         <span class="card-chevron" aria-hidden="true">⌄</span>
       </summary>
       <div class="learning-card-body">
-        <div class="learning-detail"><h4>正解</h4><p class="answer-text">${escapeHtml(question.answer || "解答は登録されていません。")}</p></div>
-        <div class="learning-detail"><h4>解説</h4><p>${escapeHtml(question.explanation || "解説は登録されていません。")}</p></div>
+        <div class="learning-detail"><h4>正解</h4><p class="answer-text">${escapeHtml(item.answer || "解答は登録されていません。")}</p></div>
+        <div class="learning-detail"><h4>解説</h4><p>${escapeHtml(item.explanation || "解説は登録されていません。")}</p></div>
       </div>
     </details>
   `).join("");
 }
 
-$("libraryCategorySelect").addEventListener("change", renderLearningLibraryList);
+$("libraryCategorySelect").addEventListener("change", () => {
+  populateNumberFilterSelect($("libraryNumberSelect"), $("libraryCategorySelect").value);
+  renderLearningLibraryList();
+});
 
+$("libraryNumberSelect").addEventListener("change", renderLearningLibraryList);
+
+// --- Quiz Execution ---
 function start(mode) {
-  const allQuestions = values(questions);
-  let filtered = allQuestions;
+  const allQuestions = getAllEnrichedQuestions();
+  const selectedCategory = $("quizCategorySelect").value;
+  const selectedNumber = $("quizNumberSelect").value || "all";
 
-  if (mode === "quiz") {
-    const selectedCategory = $("quizCategorySelect").value;
-    if (selectedCategory !== "all") {
-      filtered = filtered.filter((question) =>
-        String(question.category || "").trim() === selectedCategory
-      );
-    }
-  } else if (mode === "review") {
-    filtered = filtered.filter((question) => Boolean(profile.mistakes?.[question.id]));
+  let filtered = allQuestions.filter((item) =>
+    matchesCategoryAndNumber(item, selectedCategory, selectedNumber)
+  );
+
+  if (mode === "review") {
+    filtered = filtered.filter((item) => Boolean(profile.mistakes?.[item.id]));
   }
 
   currentSet = filtered.sort(() => Math.random() - 0.5);
@@ -366,8 +649,8 @@ function start(mode) {
 
   if (!currentSet.length) {
     msg("qText", mode === "review"
-      ? "復習する問題はありません。"
-      : "このカテゴリにはまだ問題が登録されていません。");
+      ? "選択した範囲に復習する問題はありません。"
+      : "この条件にはまだ問題が登録されていません。");
     $("qCategory").textContent = "";
     $("qCounter").textContent = "";
     $("answerInput").value = "";
@@ -385,8 +668,9 @@ function start(mode) {
 
 function showQuestion() {
   const question = currentSet[currentIndex];
+  const meta = question._meta || parseQuestionMeta(question);
   answered = false;
-  $("qCategory").textContent = question.category || "未分類";
+  $("qCategory").textContent = meta.displayCategory;
   $("qCounter").textContent = `${currentIndex + 1} / ${currentSet.length}`;
   $("quizProgress").style.width = `${Math.round((currentIndex / currentSet.length) * 100)}%`;
   $("qText").textContent = question.question || "";
@@ -409,6 +693,7 @@ $("answerInput").addEventListener("keydown", (event) => {
 $("checkBtn").addEventListener("click", async () => {
   if (answered || !currentUser) return;
   const question = currentSet[currentIndex];
+  const meta = question._meta || parseQuestionMeta(question);
   const userAnswer = $("answerInput").value;
   if (!userAnswer.trim()) {
     msg("globalMessage", "解答を入力してください。");
@@ -435,6 +720,7 @@ $("checkBtn").addEventListener("click", async () => {
   updates[`users/${currentUser.uid}/attempts/${attemptId}`] = {
     questionId: question.id,
     questionText: question.question,
+    categoryDisplay: meta.displayCategory,
     userAnswer,
     correct,
     at: Date.now()
@@ -557,23 +843,148 @@ $("clearGeminiKeyBtn")?.addEventListener("click", () => {
 
 initGeminiConfigUI();
 
-// --- Shared Category Mode Switcher ("add" and "pdf") ---
-function getSortedCategories() {
-  return [...new Set(
-    values(questions)
-      .map((question) => String(question.category || "").trim())
-      .filter(Boolean)
-  )].sort((a, b) => a.localeCompare(b, "ja"));
-}
-
+// --- Shared Category & Numbering Mode Switcher ("add" and "pdf") ---
 function getCategoryDraft(targetKey) {
   const state = categoryStates[targetKey];
   const raw = state.mode === "existing"
     ? $(state.selectId).value.trim()
     : $(state.inputId).value.trim();
-  const matched = getSortedCategories().find((cat) => normalize(cat) === normalize(raw));
-  return matched || raw;
+  const cleanRaw = raw.replace(/\s*#\d+$/, "").trim();
+  const matched = getSortedBaseCategories().find((cat) => normalize(cat) === normalize(cleanRaw));
+  return matched || cleanRaw;
 }
+
+function getNumberDraft(targetKey) {
+  const nState = numberStates[targetKey];
+  if (!nState || nState.mode === "none") return null;
+  const parsed = Number($(nState.inputId)?.value);
+  if (Number.isInteger(parsed) && parsed > 0) {
+    return parsed;
+  }
+  return null;
+}
+
+function getFullTargetLabel(targetKey) {
+  const cat = getCategoryDraft(targetKey);
+  const num = getNumberDraft(targetKey);
+  if (!cat && num === null) return "未分類";
+  if (!cat && num !== null) return `#${num}`;
+  return num !== null ? `${cat} #${num}` : cat;
+}
+
+function updateAutoIncrementLabel(targetKey) {
+  const nState = numberStates[targetKey];
+  if (!nState) return;
+  const currentNum = Number($(nState.inputId)?.value);
+  const nextVal = Number.isInteger(currentNum) && currentNum > 0 ? currentNum + 1 : 2;
+  msg(nState.autoLabelId, `${nState.autoLabelPrefix}（#${nextVal}）に更新する`);
+
+  if (targetKey === "pdf") {
+    msg("pdfTargetBadge", `登録先：${getFullTargetLabel("pdf")}`);
+  }
+}
+
+function syncNumberingUIForTarget(targetKey, { preserveManualValue = false } = {}) {
+  const nState = numberStates[targetKey];
+  if (!nState) return;
+
+  const category = getCategoryDraft(targetKey);
+  const info = getCategoryNumberInfo(category);
+  const statusPill = $(nState.statusPillId);
+  const nextBtn = $(nState.nextBtnId);
+  const existingSelect = $(nState.existingSelectId);
+  const numberInput = $(nState.inputId);
+
+  if (statusPill) {
+    if (!category) {
+      statusPill.textContent = "カテゴリ未指定（初回: #1）";
+    } else if (info.numbers.length > 0) {
+      const rangeStr = info.numbers.length === 1
+        ? `#${info.numbers[0]}`
+        : `#${info.numbers[0]}〜#${info.numbers[info.numbers.length - 1]}`;
+      statusPill.textContent = `登録済み: ${rangeStr}（次: #${info.nextNumber}）`;
+    } else {
+      statusPill.textContent = "ナンバー未登録（初回: #1）";
+    }
+  }
+
+  if (nextBtn) {
+    nextBtn.textContent = `次のナンバー (#${info.nextNumber})`;
+    nextBtn.dataset.nextVal = String(info.nextNumber);
+  }
+
+  if (existingSelect) {
+    existingSelect.replaceChildren();
+    const defaultOpt = document.createElement("option");
+    defaultOpt.value = "";
+    defaultOpt.textContent = "既存ナンバーから選ぶ...";
+    existingSelect.appendChild(defaultOpt);
+
+    info.numbers.forEach((n) => {
+      const opt = document.createElement("option");
+      opt.value = String(n);
+      opt.textContent = `#${n}（${info.numberCounts[n]}問登録済み）`;
+      existingSelect.appendChild(opt);
+    });
+
+    existingSelect.classList.toggle("hidden", info.numbers.length === 0);
+  }
+
+  if (numberInput && !preserveManualValue) {
+    numberInput.value = String(info.nextNumber);
+  }
+
+  updateAutoIncrementLabel(targetKey);
+}
+
+function setNumberInputMode(targetKey, mode) {
+  const nState = numberStates[targetKey];
+  if (!nState) return;
+  nState.mode = mode;
+
+  document.querySelectorAll(`[data-number-target="${targetKey}"][data-number-mode]`).forEach((button) => {
+    const isActive = button.dataset.numberMode === mode;
+    button.classList.toggle("active", isActive);
+    button.setAttribute("aria-selected", String(isActive));
+  });
+
+  $(nState.panelId)?.classList.toggle("hidden", mode !== "numbered");
+  if (targetKey === "pdf") {
+    msg("pdfTargetBadge", `登録先：${getFullTargetLabel("pdf")}`);
+  }
+}
+
+document.querySelectorAll("[data-number-mode]").forEach((button) => {
+  button.addEventListener("click", () => {
+    const targetKey = button.dataset.numberTarget || "add";
+    setNumberInputMode(targetKey, button.dataset.numberMode);
+  });
+});
+
+Object.keys(numberStates).forEach((targetKey) => {
+  const nState = numberStates[targetKey];
+  $(nState.inputId)?.addEventListener("input", () => {
+    updateAutoIncrementLabel(targetKey);
+  });
+
+  $(nState.nextBtnId)?.addEventListener("click", () => {
+    const nextVal = $(nState.nextBtnId).dataset.nextVal || "1";
+    $(nState.inputId).value = nextVal;
+    const existingSel = $(nState.existingSelectId);
+    if (existingSel) existingSel.value = "";
+    updateAutoIncrementLabel(targetKey);
+  });
+
+  $(nState.existingSelectId)?.addEventListener("change", () => {
+    const chosen = $(nState.existingSelectId).value;
+    if (!chosen) return;
+    $(nState.inputId).value = chosen;
+    // When user explicitly picks an existing volume (#1 etc.), default auto-increment to unchecked so they can add multiple problems to that volume
+    const autoCheck = $(nState.autoCheckId);
+    if (autoCheck) autoCheck.checked = false;
+    updateAutoIncrementLabel(targetKey);
+  });
+});
 
 function setCategoryInputMode(targetKey, mode, { focus = false } = {}) {
   const state = categoryStates[targetKey];
@@ -594,6 +1005,7 @@ function setCategoryInputMode(targetKey, mode, { focus = false } = {}) {
   if (!isExisting && focus) {
     $(state.inputId).focus();
   }
+  syncNumberingUIForTarget(targetKey);
 }
 
 function updateCategoryDuplicateHint(targetKey) {
@@ -603,14 +1015,31 @@ function updateCategoryDuplicateHint(targetKey) {
   const input = $(state.inputId);
   if (!hint || !input) return;
 
-  const value = input.value.trim();
-  if (!value) {
+  const rawValue = input.value.trim();
+  if (!rawValue) {
     hint.classList.add("hidden");
     hint.textContent = "";
     return;
   }
 
-  const matched = getSortedCategories().find((cat) => normalize(cat) === normalize(value));
+  // If user typed "カテゴリ名 #2" directly, extract #2 into numbering box automatically
+  const hashMatch = rawValue.match(/^(.*?)\s*#(\d+)$/);
+  if (hashMatch && hashMatch[1].trim()) {
+    const cleanName = hashMatch[1].trim();
+    const numVal = Number(hashMatch[2]);
+    input.value = cleanName;
+    if (numVal > 0) {
+      setNumberInputMode(targetKey, "numbered");
+      const numInput = $(numberStates[targetKey].inputId);
+      if (numInput) numInput.value = String(numVal);
+    }
+    hint.textContent = `※ ナンバリング「#${numVal}」を下のナンバリング欄に自動セットしました。`;
+    hint.classList.remove("hidden");
+    syncNumberingUIForTarget(targetKey, { preserveManualValue: true });
+    return;
+  }
+
+  const matched = getSortedBaseCategories().find((cat) => normalize(cat) === normalize(rawValue));
   if (matched) {
     hint.textContent = `※ 既存のカテゴリ「${matched}」と同名のため、このカテゴリに追加されます。`;
     hint.classList.remove("hidden");
@@ -618,9 +1047,10 @@ function updateCategoryDuplicateHint(targetKey) {
     hint.classList.add("hidden");
     hint.textContent = "";
   }
+  syncNumberingUIForTarget(targetKey);
 }
 
-function renderCategorySelectorForTarget(targetKey, counts, categories) {
+function renderCategorySelectorForTarget(targetKey, statsMap, categories) {
   const state = categoryStates[targetKey];
   const select = $(state.selectId);
   if (!select) return;
@@ -634,9 +1064,14 @@ function renderCategorySelectorForTarget(targetKey, counts, categories) {
   select.appendChild(uncategorizedOption);
 
   categories.forEach((category) => {
+    const info = statsMap[category];
+    const numKeys = Object.keys(info.numberCounts).map(Number).sort((a, b) => a - b);
+    const rangeTag = numKeys.length
+      ? `・#${numKeys[0]}${numKeys.length > 1 ? `〜#${numKeys[numKeys.length - 1]}` : ""}`
+      : "";
     const option = document.createElement("option");
     option.value = category;
-    option.textContent = `${category}（${counts[category]}問）`;
+    option.textContent = `${category}（${info.total}問${rangeTag}）`;
     select.appendChild(option);
   });
 
@@ -651,18 +1086,15 @@ function renderCategorySelectorForTarget(targetKey, counts, categories) {
     setCategoryInputMode(targetKey, categories.length ? "existing" : "new");
   }
   updateCategoryDuplicateHint(targetKey);
+  syncNumberingUIForTarget(targetKey, { preserveManualValue: true });
 }
 
 function renderAllCategorySelectors() {
-  const counts = {};
-  values(questions).forEach((question) => {
-    const cat = String(question.category || "").trim();
-    if (cat) counts[cat] = (counts[cat] || 0) + 1;
-  });
-  const categories = Object.keys(counts).sort((a, b) => a.localeCompare(b, "ja"));
+  const statsMap = getCategoryStatsMap();
+  const categories = Object.keys(statsMap).sort((a, b) => a.localeCompare(b, "ja"));
 
   Object.keys(categoryStates).forEach((targetKey) => {
-    renderCategorySelectorForTarget(targetKey, counts, categories);
+    renderCategorySelectorForTarget(targetKey, statsMap, categories);
   });
 }
 
@@ -676,6 +1108,8 @@ document.querySelectorAll("[data-category-mode]").forEach((button) => {
   });
 });
 
+$("existingCategorySelect")?.addEventListener("change", () => syncNumberingUIForTarget("add"));
+$("pdfExistingCategorySelect")?.addEventListener("change", () => syncNumberingUIForTarget("pdf"));
 $("newCategory")?.addEventListener("input", () => updateCategoryDuplicateHint("add"));
 $("pdfNewCategory")?.addEventListener("input", () => updateCategoryDuplicateHint("pdf"));
 
@@ -862,7 +1296,7 @@ $("aiCompleteBtn")?.addEventListener("click", async () => {
   if (!currentQ && !currentA) return;
 
   const model = getStoredGeminiModel();
-  const category = getCategoryDraft("add");
+  const category = getFullTargetLabel("add");
   const snapshotBefore = {
     question: $("newQuestion").value,
     answer: $("newAnswer").value,
@@ -919,6 +1353,14 @@ $("aiCompleteBtn")?.addEventListener("click", async () => {
 $("addQuestionBtn").addEventListener("click", async () => {
   if (!isAdmin) return;
   const category = getCategoryDraft("add");
+  const numberMode = numberStates.add.mode;
+  const numberVal = getNumberDraft("add");
+
+  if (numberMode === "numbered" && numberVal === null) {
+    msg("adminMessage", "ナンバーは1以上の整数で入力してください。");
+    $("addNumberInput")?.focus();
+    return;
+  }
 
   const question = $("newQuestion").value.trim();
   const answer = $("newAnswer").value.trim();
@@ -932,6 +1374,7 @@ $("addQuestionBtn").addEventListener("click", async () => {
   try {
     await set(push(ref(db, "questions")), {
       category,
+      number: numberVal,
       question,
       answer,
       explanation,
@@ -952,7 +1395,18 @@ $("addQuestionBtn").addEventListener("click", async () => {
       $("existingCategorySelect").value = category;
     }
 
-    msg("adminMessage", category ? `「${category}」に問題を登録しました。` : "問題を登録しました。");
+    // Handle auto-increment vs keeping current number
+    if (numberMode === "numbered" && numberVal !== null) {
+      const shouldAutoIncrement = $("addAutoIncrementCheck")?.checked;
+      const nextNumToShow = shouldAutoIncrement ? numberVal + 1 : numberVal;
+      $("addNumberInput").value = String(nextNumToShow);
+      syncNumberingUIForTarget("add", { preserveManualValue: true });
+    }
+
+    const savedLabel = numberVal !== null
+      ? (category ? `${category} #${numberVal}` : `#${numberVal}`)
+      : category;
+    msg("adminMessage", savedLabel ? `「${savedLabel}」に問題を登録しました。` : "問題を登録しました。");
   } catch {
     msg("adminMessage", "登録できませんでした。管理者設定とデータベースルールを確認してください。");
   }
@@ -1351,6 +1805,7 @@ function updatePdfSelectedSummary() {
   const selectedCount = pdfGeneratedDrafts.filter((item) => item.checked && item.question.trim() && item.answer.trim()).length;
   const totalCount = pdfGeneratedDrafts.length;
   msg("pdfSelectedSummary", `${totalCount}問中 ${selectedCount}問を選択中`);
+  msg("pdfTargetBadge", `登録先：${getFullTargetLabel("pdf")}`);
 
   const registerBtn = $("registerPdfQuestionsBtn");
   if (registerBtn) {
@@ -1463,7 +1918,7 @@ $("generateFromPdfBtn")?.addEventListener("click", async () => {
   }
 
   const model = getStoredGeminiModel();
-  const category = getCategoryDraft("pdf");
+  const category = getFullTargetLabel("pdf");
   const count = Number($("pdfQuestionCount").value) || 8;
   const difficulty = $("pdfDifficultySelect").value || "standard";
   const pageRange = $("pdfPageRangeInput")?.value || "";
@@ -1537,11 +1992,21 @@ $("registerPdfQuestionsBtn")?.addEventListener("click", async () => {
   }
 
   const category = getCategoryDraft("pdf");
+  const numberMode = numberStates.pdf.mode;
+  const numberVal = getNumberDraft("pdf");
+
+  if (numberMode === "numbered" && numberVal === null) {
+    msg("pdfGenerateStatus", "ナンバーは1以上の整数で入力してください。");
+    $("pdfNumberInput")?.focus();
+    return;
+  }
+
   const updates = {};
   toRegister.forEach((item) => {
     const newKey = push(ref(db, "questions")).key;
     updates[`questions/${newKey}`] = {
       category,
+      number: numberVal,
       question: item.question,
       answer: item.answer,
       explanation: item.explanation,
@@ -1565,8 +2030,17 @@ $("registerPdfQuestionsBtn")?.addEventListener("click", async () => {
       $("pdfExistingCategorySelect").value = category;
     }
 
-    const label = category ? `カテゴリ「${category}」に` : "未分類として";
-    msg("pdfGenerateStatus", `${label} ${toRegister.length}問を一括登録しました！`);
+    if (numberMode === "numbered" && numberVal !== null) {
+      const shouldAutoIncrement = $("pdfAutoIncrementCheck")?.checked;
+      const nextNumToShow = shouldAutoIncrement ? numberVal + 1 : numberVal;
+      $("pdfNumberInput").value = String(nextNumToShow);
+      syncNumberingUIForTarget("pdf", { preserveManualValue: true });
+    }
+
+    const savedLabel = numberVal !== null
+      ? (category ? `「${category} #${numberVal}」に` : `「#${numberVal}」に`)
+      : (category ? `カテゴリ「${category}」に` : "未分類として");
+    msg("pdfGenerateStatus", `${savedLabel} ${toRegister.length}問を一括登録しました！`);
   } catch {
     msg("pdfGenerateStatus", "一括登録できませんでした。管理者設定とデータベースルールを確認してください。");
     updatePdfSelectedSummary();
@@ -1578,63 +2052,86 @@ function renderAdminCategoryOptions() {
   const select = $("adminCategorySelect");
   if (!select) return;
   const selected = select.value || "all";
-  const categories = [...new Set(
-    values(questions)
-      .map((question) => String(question.category || "").trim())
-      .filter(Boolean)
-  )].sort((a, b) => a.localeCompare(b, "ja"));
+  const statsMap = getCategoryStatsMap();
+  const categories = Object.keys(statsMap).sort((a, b) => a.localeCompare(b, "ja"));
 
   select.replaceChildren();
   const allOption = document.createElement("option");
   allOption.value = "all";
-  allOption.textContent = "すべてのカテゴリ";
+  allOption.textContent = `すべてのカテゴリ（全${getAllEnrichedQuestions().length}問）`;
   select.appendChild(allOption);
 
   categories.forEach((category) => {
+    const info = statsMap[category];
+    const numKeys = Object.keys(info.numberCounts).map(Number).sort((a, b) => a - b);
+    const rangeTag = numKeys.length
+      ? `・#${numKeys[0]}${numKeys.length > 1 ? `〜#${numKeys[numKeys.length - 1]}` : ""}`
+      : "";
     const option = document.createElement("option");
     option.value = category;
-    option.textContent = category;
+    option.textContent = `${category}（${info.total}問${rangeTag}）`;
     select.appendChild(option);
   });
 
   if ([...select.options].some((option) => option.value === selected)) {
     select.value = selected;
   }
+
+  populateNumberFilterSelect($("adminNumberSelect"), select.value, { includeWhenAll: true });
   renderAdminList();
 }
 
 function renderAdminList() {
   if (!isAdmin) return;
   const selectedCategory = $("adminCategorySelect")?.value || "all";
-  const allQuestions = values(questions).sort((a, b) =>
-    String(a.category || "").localeCompare(String(b.category || ""), "ja")
-  );
-  const list = selectedCategory === "all"
-    ? allQuestions
-    : allQuestions.filter((question) => String(question.category || "").trim() === selectedCategory);
+  const selectedNumber = $("adminNumberSelect")?.value || "all";
 
-  msg("adminQuestionCount", `${list.length}問を表示中${selectedCategory === "all" ? "（全カテゴリ）" : `（${selectedCategory}）`}`);
+  const allQuestions = getAllEnrichedQuestions().sort((a, b) => {
+    const catCmp = a._meta.category.localeCompare(b._meta.category, "ja");
+    if (catCmp !== 0) return catCmp;
+    const na = a._meta.number ?? Number.MAX_SAFE_INTEGER;
+    const nb = b._meta.number ?? Number.MAX_SAFE_INTEGER;
+    return na - nb;
+  });
+
+  const list = allQuestions.filter((item) =>
+    matchesCategoryAndNumber(item, selectedCategory, selectedNumber)
+  );
+
+  const filterBadge = selectedCategory === "all"
+    ? (selectedNumber === "all" ? "全カテゴリ" : selectedNumber === "none" ? "ナンバーなし" : `ナンバー #${selectedNumber}`)
+    : (selectedNumber === "all" ? selectedCategory : selectedNumber === "none" ? `${selectedCategory}・ナンバーなし` : `${selectedCategory} #${selectedNumber}`);
+
+  msg("adminQuestionCount", `${list.length}問を表示中（${filterBadge}）`);
+
   const bulkDeleteButton = $("deleteCategoryBtn");
   bulkDeleteButton.disabled = selectedCategory === "all" || list.length === 0;
-  bulkDeleteButton.textContent = selectedCategory === "all"
-    ? "カテゴリを選択すると一括削除できます"
-    : `「${selectedCategory}」の問題をすべて削除（${list.length}問）`;
+  if (selectedCategory === "all") {
+    bulkDeleteButton.textContent = "カテゴリを選択すると一括削除できます";
+  } else {
+    const targetName = selectedNumber === "all"
+      ? selectedCategory
+      : selectedNumber === "none"
+        ? `${selectedCategory}（ナンバーなし）`
+        : `${selectedCategory} #${selectedNumber}`;
+    bulkDeleteButton.textContent = `「${targetName}」の問題をすべて削除（${list.length}問）`;
+  }
 
   const container = $("questionList");
   if (!list.length) {
-    container.textContent = selectedCategory === "all"
+    container.textContent = selectedCategory === "all" && selectedNumber === "all"
       ? "登録済み問題はありません。"
-      : "このカテゴリには問題が登録されていません。";
+      : "この条件に一致する問題はありません。";
     return;
   }
 
-  container.innerHTML = list.map((question, index) => `
+  container.innerHTML = list.map((item, index) => `
     <details class="admin-question-card">
-      <summary><span class="card-number">${String(index + 1).padStart(2, "0")}</span><span class="admin-summary-text"><span class="pill">${escapeHtml(question.category || "未分類")}</span><b>${escapeHtml(question.question || "（問題文なし）")}</b></span><span class="card-chevron" aria-hidden="true">⌄</span></summary>
+      <summary><span class="card-number">${String(index + 1).padStart(2, "0")}</span><span class="admin-summary-text"><span class="pill">${escapeHtml(item._meta.displayCategory)}</span><b>${escapeHtml(item.question || "（問題文なし）")}</b></span><span class="card-chevron" aria-hidden="true">⌄</span></summary>
       <div class="admin-question-body">
-        <div class="admin-question-detail"><b>正解</b><p>${escapeHtml(question.answer || "解答は登録されていません。")}</p></div>
-        <div class="admin-question-detail"><b>解説</b><p>${escapeHtml(question.explanation || "解説は登録されていません。")}</p></div>
-        <div class="admin-question-actions"><button class="danger" data-delete="${escapeHtml(question.id)}" type="button">この問題を削除</button></div>
+        <div class="admin-question-detail"><b>正解</b><p>${escapeHtml(item.answer || "解答は登録されていません。")}</p></div>
+        <div class="admin-question-detail"><b>解説</b><p>${escapeHtml(item.explanation || "解説は登録されていません。")}</p></div>
+        <div class="admin-question-actions"><button class="danger" data-delete="${escapeHtml(item.id)}" type="button">この問題を削除</button></div>
       </div>
     </details>
   `).join("");
@@ -1660,20 +2157,34 @@ function renderAdminList() {
 
 $("adminCategorySelect").addEventListener("change", () => {
   msg("adminManageMessage", "");
+  populateNumberFilterSelect($("adminNumberSelect"), $("adminCategorySelect").value, { includeWhenAll: true });
+  renderAdminList();
+});
+
+$("adminNumberSelect").addEventListener("change", () => {
+  msg("adminManageMessage", "");
   renderAdminList();
 });
 
 $("deleteCategoryBtn").addEventListener("click", async () => {
   if (!isAdmin) return;
   const category = $("adminCategorySelect").value;
+  const selectedNumber = $("adminNumberSelect").value || "all";
   if (category === "all") return;
-  const matched = values(questions).filter((question) =>
-    String(question.category || "").trim() === category
+
+  const matched = getAllEnrichedQuestions().filter((item) =>
+    matchesCategoryAndNumber(item, category, selectedNumber)
   );
   if (!matched.length) return;
 
+  const targetName = selectedNumber === "all"
+    ? `カテゴリ「${category}」`
+    : selectedNumber === "none"
+      ? `「${category}（ナンバーなし）」`
+      : `「${category} #${selectedNumber}」`;
+
   const confirmed = confirm(
-    `カテゴリ「${category}」に登録されている${matched.length}問をすべて削除しますか？\n\nこの操作は取り消せません。`
+    `${targetName}に登録されている${matched.length}問をすべて削除しますか？\n\nこの操作は取り消せません。`
   );
   if (!confirmed) return;
 
@@ -1685,7 +2196,7 @@ $("deleteCategoryBtn").addEventListener("click", async () => {
   button.disabled = true;
   try {
     await update(ref(db), updates);
-    msg("adminManageMessage", `カテゴリ「${category}」の${matched.length}問を削除しました。`);
+    msg("adminManageMessage", `${targetName}の${matched.length}問を削除しました。`);
   } catch {
     msg("adminManageMessage", "一括削除できませんでした。管理者設定とデータベースルールを確認してください。");
     renderAdminList();

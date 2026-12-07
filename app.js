@@ -20,6 +20,7 @@ const $ = (id) => document.getElementById(id);
 const GEMINI_KEY_STORAGE = "studyq_gemini_api_key";
 const GEMINI_MODEL_STORAGE = "studyq_gemini_model";
 const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
+const MAX_PDF_BYTES = 18 * 1024 * 1024; // 18MB (Gemini inlineData 20MB制限に余裕を持たせる)
 
 let currentUser = null;
 let isAdmin = false;
@@ -31,13 +32,43 @@ let answered = false;
 let activeMode = "quiz";
 let questionsListenerStarted = false;
 let profileListenerStarted = false;
-let categoryInputMode = "existing";
-let categoryModeTouched = false;
-let pendingSelectedCategory = null;
+
+const categoryStates = {
+  add: {
+    mode: "existing",
+    touched: false,
+    pending: null,
+    selectId: "existingCategorySelect",
+    inputId: "newCategory",
+    existingPanelId: "existingCategoryPanel",
+    newPanelId: "newCategoryPanel",
+    labelId: "categoryFieldLabel",
+    hintId: "categoryDuplicateHint"
+  },
+  pdf: {
+    mode: "existing",
+    touched: false,
+    pending: null,
+    selectId: "pdfExistingCategorySelect",
+    inputId: "pdfNewCategory",
+    existingPanelId: "pdfExistingCategoryPanel",
+    newPanelId: "pdfNewCategoryPanel",
+    labelId: "pdfCategoryFieldLabel",
+    hintId: "pdfCategoryDuplicateHint"
+  }
+};
+
 let aiGenerating = false;
 let aiUndoSnapshot = null;
 
-const msg = (id, text) => { $(id).textContent = text; };
+let selectedPdfFile = null;
+let pdfGenerating = false;
+let pdfGeneratedDrafts = [];
+
+const msg = (id, text) => {
+  const el = $(id);
+  if (el) el.textContent = text;
+};
 const normalize = (value) =>
   String(value ?? "").trim().toLocaleLowerCase().replace(/\s+/g, " ");
 const values = (object) =>
@@ -53,6 +84,13 @@ const stats = () => {
     rate: records.length ? Math.round(correct / records.length * 100) : 0
   };
 };
+
+function formatBytes(bytes) {
+  if (!bytes) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
 function friendly(error) {
   const messages = {
@@ -80,7 +118,8 @@ function showTab(tab) {
   document.querySelectorAll(".tab").forEach((section) => section.classList.add("hidden"));
   $(tab).classList.remove("hidden");
   document.querySelectorAll("[data-tab]").forEach((button) => {
-    button.classList.toggle("active", button.dataset.tab === tab || (tab === "adminAdd" && button.dataset.tab === "adminManage"));
+    const isAdminTab = tab === "adminAdd" || tab === "adminPdf" || tab === "adminManage";
+    button.classList.toggle("active", button.dataset.tab === tab || (isAdminTab && button.dataset.tab === "adminManage"));
   });
 }
 
@@ -158,7 +197,7 @@ onAuthStateChanged(auth, async (user) => {
         questions = snapshot.val() || {};
         renderAdminList();
         renderAdminCategoryOptions();
-        renderAddCategoryOptions();
+        renderAllCategorySelectors();
         renderCategoryOptions();
         renderLearningLibrary();
         renderReviewCount();
@@ -445,6 +484,7 @@ function initGeminiConfigUI() {
   const modelSelect = $("geminiModelSelect");
   const statusBadge = $("aiConfigStatus");
   const box = $("aiConfigBox");
+  const pdfNotice = $("pdfApiKeyNotice");
   if (!keyInput || !modelSelect || !statusBadge || !box) return;
 
   const savedKey = getStoredGeminiKey();
@@ -460,12 +500,15 @@ function initGeminiConfigUI() {
     statusBadge.classList.remove("is-unset");
     statusBadge.classList.add("is-ready");
     box.open = false;
+    pdfNotice?.classList.add("hidden");
   } else {
     statusBadge.textContent = "未設定";
     statusBadge.classList.remove("is-ready");
     statusBadge.classList.add("is-unset");
     box.open = true;
+    pdfNotice?.classList.remove("hidden");
   }
+  updatePdfGenerateButtonState();
 }
 
 $("saveGeminiKeyBtn")?.addEventListener("click", () => {
@@ -511,15 +554,129 @@ $("clearGeminiKeyBtn")?.addEventListener("click", () => {
 
 initGeminiConfigUI();
 
-// --- AI Completion for Question / Answer / Explanation ---
-function getCurrentCategoryDraft() {
-  const raw = categoryInputMode === "existing"
-    ? $("existingCategorySelect").value.trim()
-    : $("newCategory").value.trim();
+// --- Shared Category Mode Switcher ("add" and "pdf") ---
+function getSortedCategories() {
+  return [...new Set(
+    values(questions)
+      .map((question) => String(question.category || "").trim())
+      .filter(Boolean)
+  )].sort((a, b) => a.localeCompare(b, "ja"));
+}
+
+function getCategoryDraft(targetKey) {
+  const state = categoryStates[targetKey];
+  const raw = state.mode === "existing"
+    ? $(state.selectId).value.trim()
+    : $(state.inputId).value.trim();
   const matched = getSortedCategories().find((cat) => normalize(cat) === normalize(raw));
   return matched || raw;
 }
 
+function setCategoryInputMode(targetKey, mode, { focus = false } = {}) {
+  const state = categoryStates[targetKey];
+  if (!state) return;
+  state.mode = mode;
+
+  document.querySelectorAll(`[data-category-target="${targetKey}"][data-category-mode]`).forEach((button) => {
+    const isActive = button.dataset.categoryMode === mode;
+    button.classList.toggle("active", isActive);
+    button.setAttribute("aria-selected", String(isActive));
+  });
+
+  const isExisting = mode === "existing";
+  $(state.existingPanelId).classList.toggle("hidden", !isExisting);
+  $(state.newPanelId).classList.toggle("hidden", isExisting);
+  $(state.labelId).htmlFor = isExisting ? state.selectId : state.inputId;
+
+  if (!isExisting && focus) {
+    $(state.inputId).focus();
+  }
+}
+
+function updateCategoryDuplicateHint(targetKey) {
+  const state = categoryStates[targetKey];
+  if (!state) return;
+  const hint = $(state.hintId);
+  const input = $(state.inputId);
+  if (!hint || !input) return;
+
+  const value = input.value.trim();
+  if (!value) {
+    hint.classList.add("hidden");
+    hint.textContent = "";
+    return;
+  }
+
+  const matched = getSortedCategories().find((cat) => normalize(cat) === normalize(value));
+  if (matched) {
+    hint.textContent = `※ 既存のカテゴリ「${matched}」と同名のため、このカテゴリに追加されます。`;
+    hint.classList.remove("hidden");
+  } else {
+    hint.classList.add("hidden");
+    hint.textContent = "";
+  }
+}
+
+function renderCategorySelectorForTarget(targetKey, counts, categories) {
+  const state = categoryStates[targetKey];
+  const select = $(state.selectId);
+  if (!select) return;
+
+  const previousValue = select.value;
+  select.replaceChildren();
+
+  const uncategorizedOption = document.createElement("option");
+  uncategorizedOption.value = "";
+  uncategorizedOption.textContent = "未分類（カテゴリなし）";
+  select.appendChild(uncategorizedOption);
+
+  categories.forEach((category) => {
+    const option = document.createElement("option");
+    option.value = category;
+    option.textContent = `${category}（${counts[category]}問）`;
+    select.appendChild(option);
+  });
+
+  if (state.pending !== null) {
+    select.value = categories.includes(state.pending) ? state.pending : "";
+    state.pending = null;
+  } else if (categories.includes(previousValue)) {
+    select.value = previousValue;
+  }
+
+  if (!state.touched) {
+    setCategoryInputMode(targetKey, categories.length ? "existing" : "new");
+  }
+  updateCategoryDuplicateHint(targetKey);
+}
+
+function renderAllCategorySelectors() {
+  const counts = {};
+  values(questions).forEach((question) => {
+    const cat = String(question.category || "").trim();
+    if (cat) counts[cat] = (counts[cat] || 0) + 1;
+  });
+  const categories = Object.keys(counts).sort((a, b) => a.localeCompare(b, "ja"));
+
+  Object.keys(categoryStates).forEach((targetKey) => {
+    renderCategorySelectorForTarget(targetKey, counts, categories);
+  });
+}
+
+document.querySelectorAll("[data-category-mode]").forEach((button) => {
+  button.addEventListener("click", () => {
+    const targetKey = button.dataset.categoryTarget || "add";
+    const state = categoryStates[targetKey];
+    if (!state) return;
+    state.touched = true;
+    setCategoryInputMode(targetKey, button.dataset.categoryMode, { focus: true });
+  });
+});
+
+$("newCategory")?.addEventListener("input", () => updateCategoryDuplicateHint("add"));
+$("pdfNewCategory")?.addEventListener("input", () => updateCategoryDuplicateHint("pdf"));
+
+// --- AI Completion for Single Question Add ---
 function clearAiFieldHighlights() {
   ["newQuestion", "newAnswer", "newExplanation"].forEach((id) => {
     $(id)?.classList.remove("ai-filled");
@@ -592,6 +749,17 @@ $("aiUndoBtn")?.addEventListener("click", () => {
   msg("adminMessage", "AI補完前の状態に戻しました。");
 });
 
+function handleGeminiHttpError(response, data) {
+  const apiMsg = data?.error?.message || `HTTP ${response.status}`;
+  if (response.status === 400 || response.status === 403) {
+    return new Error(`APIキーまたはモデル設定を確認してください（${apiMsg}）`);
+  }
+  if (response.status === 429) {
+    return new Error("APIの利用上限（レート制限）に達しました。少し待ってから再試行してください。");
+  }
+  return new Error(`AI処理に失敗しました（${apiMsg}）`);
+}
+
 async function requestGeminiCompletion({ apiKey, model, category, question, answer, explanation }) {
   const missingFields = [];
   if (!question) missingFields.push("question（問題文）");
@@ -641,14 +809,7 @@ async function requestGeminiCompletion({ apiKey, model, category, question, answ
 
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const apiMsg = data?.error?.message || `HTTP ${response.status}`;
-    if (response.status === 400 || response.status === 403) {
-      throw new Error(`APIキーまたはモデル設定を確認してください（${apiMsg}）`);
-    }
-    if (response.status === 429) {
-      throw new Error("APIの利用上限（レート制限）に達しました。少し待ってから再試行してください。");
-    }
-    throw new Error(`AI補完に失敗しました（${apiMsg}）`);
+    throw handleGeminiHttpError(response, data);
   }
 
   const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
@@ -676,7 +837,7 @@ $("aiCompleteBtn")?.addEventListener("click", async () => {
   if (!currentQ && !currentA) return;
 
   const model = getStoredGeminiModel();
-  const category = getCurrentCategoryDraft();
+  const category = getCategoryDraft("add");
   const snapshotBefore = {
     question: $("newQuestion").value,
     answer: $("newAnswer").value,
@@ -730,106 +891,9 @@ $("aiCompleteBtn")?.addEventListener("click", async () => {
   }
 });
 
-// --- Category Mode Switcher ---
-function getSortedCategories() {
-  return [...new Set(
-    values(questions)
-      .map((question) => String(question.category || "").trim())
-      .filter(Boolean)
-  )].sort((a, b) => a.localeCompare(b, "ja"));
-}
-
-function setCategoryInputMode(mode, { focus = false } = {}) {
-  categoryInputMode = mode;
-  document.querySelectorAll("[data-category-mode]").forEach((button) => {
-    const isActive = button.dataset.categoryMode === mode;
-    button.classList.toggle("active", isActive);
-    button.setAttribute("aria-selected", String(isActive));
-  });
-
-  const isExisting = mode === "existing";
-  $("existingCategoryPanel").classList.toggle("hidden", !isExisting);
-  $("newCategoryPanel").classList.toggle("hidden", isExisting);
-  $("categoryFieldLabel").htmlFor = isExisting ? "existingCategorySelect" : "newCategory";
-
-  if (!isExisting && focus) {
-    $("newCategory").focus();
-  }
-}
-
-function renderAddCategoryOptions() {
-  const select = $("existingCategorySelect");
-  if (!select) return;
-
-  const previousValue = select.value;
-  const counts = {};
-  values(questions).forEach((question) => {
-    const cat = String(question.category || "").trim();
-    if (cat) counts[cat] = (counts[cat] || 0) + 1;
-  });
-
-  const categories = Object.keys(counts).sort((a, b) => a.localeCompare(b, "ja"));
-
-  select.replaceChildren();
-  const uncategorizedOption = document.createElement("option");
-  uncategorizedOption.value = "";
-  uncategorizedOption.textContent = "未分類（カテゴリなし）";
-  select.appendChild(uncategorizedOption);
-
-  categories.forEach((category) => {
-    const option = document.createElement("option");
-    option.value = category;
-    option.textContent = `${category}（${counts[category]}問）`;
-    select.appendChild(option);
-  });
-
-  if (pendingSelectedCategory !== null) {
-    select.value = categories.includes(pendingSelectedCategory) ? pendingSelectedCategory : "";
-    pendingSelectedCategory = null;
-  } else if (categories.includes(previousValue)) {
-    select.value = previousValue;
-  }
-
-  if (!categoryModeTouched) {
-    setCategoryInputMode(categories.length ? "existing" : "new");
-  }
-  updateCategoryDuplicateHint();
-}
-
-function updateCategoryDuplicateHint() {
-  const hint = $("categoryDuplicateHint");
-  const input = $("newCategory");
-  if (!hint || !input) return;
-
-  const value = input.value.trim();
-  if (!value) {
-    hint.classList.add("hidden");
-    hint.textContent = "";
-    return;
-  }
-
-  const matched = getSortedCategories().find((cat) => normalize(cat) === normalize(value));
-  if (matched) {
-    hint.textContent = `※ 既存のカテゴリ「${matched}」と同名のため、このカテゴリに追加されます。`;
-    hint.classList.remove("hidden");
-  } else {
-    hint.classList.add("hidden");
-    hint.textContent = "";
-  }
-}
-
-document.querySelectorAll("[data-category-mode]").forEach((button) => {
-  button.addEventListener("click", () => {
-    categoryModeTouched = true;
-    setCategoryInputMode(button.dataset.categoryMode, { focus: true });
-  });
-});
-
-$("newCategory").addEventListener("input", updateCategoryDuplicateHint);
-
 $("addQuestionBtn").addEventListener("click", async () => {
   if (!isAdmin) return;
-  const category = getCurrentCategoryDraft();
+  const category = getCategoryDraft("add");
 
   const question = $("newQuestion").value.trim();
   const answer = $("newAnswer").value.trim();
@@ -854,11 +918,11 @@ $("addQuestionBtn").addEventListener("click", async () => {
     aiUndoSnapshot = null;
     clearAiFieldHighlights();
     updateAiAssistState();
-    updateCategoryDuplicateHint();
+    updateCategoryDuplicateHint("add");
 
-    categoryModeTouched = true;
-    pendingSelectedCategory = category;
-    setCategoryInputMode("existing");
+    categoryStates.add.touched = true;
+    categoryStates.add.pending = category;
+    setCategoryInputMode("add", "existing");
     if ([...$("existingCategorySelect").options].some((opt) => opt.value === category)) {
       $("existingCategorySelect").value = category;
     }
@@ -871,6 +935,397 @@ $("addQuestionBtn").addEventListener("click", async () => {
 
 updateAiAssistState();
 
+// --- PDF Question Generator ---
+function updatePdfGenerateButtonState() {
+  const btn = $("generateFromPdfBtn");
+  const label = $("generateFromPdfBtnLabel");
+  if (!btn || !label) return;
+
+  if (pdfGenerating) {
+    btn.disabled = true;
+    btn.classList.add("is-loading");
+    label.textContent = "PDFを解析して問題を生成中...";
+    return;
+  }
+
+  btn.classList.remove("is-loading");
+  label.textContent = "PDFから問題を生成する";
+  btn.disabled = !selectedPdfFile;
+}
+
+function setSelectedPdfFile(file) {
+  if (!file) {
+    selectedPdfFile = null;
+    $("pdfFileInput").value = "";
+    $("pdfDropZone")?.classList.remove("hidden");
+    $("pdfFileInfo")?.classList.add("hidden");
+    updatePdfGenerateButtonState();
+    return;
+  }
+
+  const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+  if (!isPdf) {
+    msg("pdfGenerateStatus", "PDFファイル（.pdf）を選択してください。");
+    return;
+  }
+  if (file.size > MAX_PDF_BYTES) {
+    msg("pdfGenerateStatus", `ファイルサイズが大きすぎます（${formatBytes(file.size)}）。18MB以下のPDFを選択してください。`);
+    return;
+  }
+
+  selectedPdfFile = file;
+  msg("pdfFileName", file.name);
+  msg("pdfFileSize", formatBytes(file.size));
+  $("pdfDropZone")?.classList.add("hidden");
+  $("pdfFileInfo")?.classList.remove("hidden");
+  msg("pdfGenerateStatus", "");
+  updatePdfGenerateButtonState();
+}
+
+const pdfDropZone = $("pdfDropZone");
+const pdfFileInput = $("pdfFileInput");
+
+pdfDropZone?.addEventListener("click", () => pdfFileInput?.click());
+pdfDropZone?.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    pdfFileInput?.click();
+  }
+});
+
+pdfDropZone?.addEventListener("dragover", (event) => {
+  event.preventDefault();
+  pdfDropZone.classList.add("is-dragover");
+});
+
+pdfDropZone?.addEventListener("dragleave", () => {
+  pdfDropZone.classList.remove("is-dragover");
+});
+
+pdfDropZone?.addEventListener("drop", (event) => {
+  event.preventDefault();
+  pdfDropZone.classList.remove("is-dragover");
+  const file = event.dataTransfer?.files?.[0];
+  if (file) setSelectedPdfFile(file);
+});
+
+pdfFileInput?.addEventListener("change", () => {
+  const file = pdfFileInput.files?.[0];
+  if (file) setSelectedPdfFile(file);
+});
+
+$("clearPdfFileBtn")?.addEventListener("click", () => {
+  setSelectedPdfFile(null);
+  msg("pdfGenerateStatus", "");
+});
+
+document.querySelectorAll("[data-prompt-preset]").forEach((button) => {
+  button.addEventListener("click", () => {
+    const textarea = $("pdfPromptInput");
+    if (!textarea) return;
+    textarea.value = button.dataset.promptPreset || "";
+    textarea.focus();
+  });
+});
+
+function readFileAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || "");
+      const commaIndex = result.indexOf(",");
+      if (commaIndex === -1) {
+        reject(new Error("PDFファイルの読み込みに失敗しました。"));
+        return;
+      }
+      resolve(result.slice(commaIndex + 1));
+    };
+    reader.onerror = () => reject(new Error("PDFファイルの読み取り中にエラーが発生しました。"));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function requestGeminiPdfQuestions({ apiKey, model, base64Pdf, category, count, difficulty, userPrompt }) {
+  const difficultyGuide = {
+    basic: "基礎レベル：重要な基本用語・定義・基本概念を確実に定着させる素直な問題",
+    standard: "標準レベル：重要語句の定義と仕組みの理解をバランスよく問う問題",
+    advanced: "応用・試験対策レベル：単なる丸暗記ではなく理解や比較・条件を問う実践的な問題"
+  }[difficulty] || "標準レベル";
+
+  const instruction = [
+    "あなたは一問一答学習アプリ「StudyQ」の問題作成エキスパートです。",
+    "添付されたPDF資料の内容を正確に読み取り、以下の条件とユーザーのプロンプトに従って高品質な一問一答問題を作成してください。",
+    "",
+    "【作成条件】",
+    `- 生成問題数：${count}問`,
+    `- 対象カテゴリ名（参考）：${category || "指定なし"}`,
+    `- 難易度・出題方針：${difficultyGuide}`,
+    `- ユーザーからの指定プロンプト：${userPrompt || "資料の重要なポイントから一問一答を作成してください。"}`,
+    "",
+    "【厳守ルール】",
+    "- 必ず添付されたPDF資料の内容に基づいて作成し、資料に書かれていない事実を捏造しないこと。",
+    "- question（問題文）は1つの明確な答えに定まるよう具体的に記述すること（「〜とは何か？」「〜を何と呼ぶか？」など）。",
+    "- answer（正解）は一問一答でキーボード入力して正誤判定しやすい簡潔な語句・短文にすること（余計な句点や長文説明は入れない）。",
+    "- explanation（解説）はPDFの内容を踏まえて、なぜその答えになるのか・補足知識を2〜3文でわかりやすくまとめること。",
+    "- 同じ内容の重複問題は避け、資料の重要箇所からバランスよく出題すること。"
+  ].join("\n");
+
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": apiKey
+    },
+    body: JSON.stringify({
+      contents: [
+        {
+          parts: [
+            {
+              inlineData: {
+                mimeType: "application/pdf",
+                data: base64Pdf
+              }
+            },
+            { text: instruction }
+          ]
+        }
+      ],
+      generationConfig: {
+        maxOutputTokens: 8192,
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: "ARRAY",
+          description: "PDF資料から生成された一問一答問題のリスト",
+          items: {
+            type: "OBJECT",
+            properties: {
+              question: { type: "STRING", description: "一問一答の問題文" },
+              answer: { type: "STRING", description: "簡潔な正解" },
+              explanation: { type: "STRING", description: "学習者向けのわかりやすい解説" }
+            },
+            required: ["question", "answer", "explanation"]
+          }
+        }
+      }
+    })
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw handleGeminiHttpError(response, data);
+  }
+
+  const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!rawText) {
+    throw new Error("PDFから問題文を生成できませんでした。資料の内容やプロンプトを見直して再試行してください。");
+  }
+
+  const parsed = JSON.parse(rawText);
+  if (!Array.isArray(parsed) || !parsed.length) {
+    throw new Error("有効な問題リストが生成されませんでした。");
+  }
+
+  return parsed.map((item) => ({
+    checked: true,
+    question: String(item.question || "").trim(),
+    answer: String(item.answer || "").trim(),
+    explanation: String(item.explanation || "").trim()
+  })).filter((item) => item.question && item.answer);
+}
+
+function updatePdfSelectedSummary() {
+  const selectedCount = pdfGeneratedDrafts.filter((item) => item.checked && item.question.trim() && item.answer.trim()).length;
+  const totalCount = pdfGeneratedDrafts.length;
+  msg("pdfSelectedSummary", `${totalCount}問中 ${selectedCount}問を選択中`);
+
+  const registerBtn = $("registerPdfQuestionsBtn");
+  if (registerBtn) {
+    registerBtn.disabled = selectedCount === 0;
+    registerBtn.textContent = `選択した問題をまとめて登録（${selectedCount}問）`;
+  }
+}
+
+function renderPdfGeneratedList() {
+  const section = $("pdfPreviewSection");
+  const container = $("pdfGeneratedList");
+  if (!section || !container) return;
+
+  if (!pdfGeneratedDrafts.length) {
+    section.classList.add("hidden");
+    container.replaceChildren();
+    updatePdfSelectedSummary();
+    return;
+  }
+
+  section.classList.remove("hidden");
+  container.innerHTML = pdfGeneratedDrafts.map((item, index) => `
+    <div class="pdf-gen-card ${item.checked ? "" : "is-unchecked"}" data-draft-index="${index}">
+      <div class="pdf-gen-card-top">
+        <label class="pdf-check-label">
+          <input type="checkbox" data-draft-check="${index}" ${item.checked ? "checked" : ""}>
+          <span>問題 ${String(index + 1).padStart(2, "0")} を登録対象に含める</span>
+        </label>
+        <button type="button" class="danger pdf-remove-draft" data-draft-remove="${index}">除外</button>
+      </div>
+      <div class="pdf-gen-fields">
+        <label>問題文</label>
+        <textarea data-draft-field="question" data-draft-idx="${index}">${escapeHtml(item.question)}</textarea>
+        <label>正解</label>
+        <input type="text" data-draft-field="answer" data-draft-idx="${index}" value="${escapeHtml(item.answer)}">
+        <label>解説</label>
+        <textarea data-draft-field="explanation" data-draft-idx="${index}">${escapeHtml(item.explanation)}</textarea>
+      </div>
+    </div>
+  `).join("");
+
+  container.querySelectorAll("[data-draft-check]").forEach((checkbox) => {
+    checkbox.addEventListener("change", () => {
+      const idx = Number(checkbox.dataset.draftCheck);
+      if (!pdfGeneratedDrafts[idx]) return;
+      pdfGeneratedDrafts[idx].checked = checkbox.checked;
+      const card = container.querySelector(`[data-draft-index="${idx}"]`);
+      card?.classList.toggle("is-unchecked", !checkbox.checked);
+      updatePdfSelectedSummary();
+    });
+  });
+
+  container.querySelectorAll("[data-draft-field]").forEach((input) => {
+    input.addEventListener("input", () => {
+      const idx = Number(input.dataset.draftIdx);
+      const field = input.dataset.draftField;
+      if (!pdfGeneratedDrafts[idx] || !field) return;
+      pdfGeneratedDrafts[idx][field] = input.value;
+      updatePdfSelectedSummary();
+    });
+  });
+
+  container.querySelectorAll("[data-draft-remove]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const idx = Number(button.dataset.draftRemove);
+      pdfGeneratedDrafts.splice(idx, 1);
+      renderPdfGeneratedList();
+    });
+  });
+
+  updatePdfSelectedSummary();
+}
+
+$("pdfSelectAllBtn")?.addEventListener("click", () => {
+  pdfGeneratedDrafts.forEach((item) => { item.checked = true; });
+  renderPdfGeneratedList();
+});
+
+$("pdfDeselectAllBtn")?.addEventListener("click", () => {
+  pdfGeneratedDrafts.forEach((item) => { item.checked = false; });
+  renderPdfGeneratedList();
+});
+
+$("generateFromPdfBtn")?.addEventListener("click", async () => {
+  if (!isAdmin || pdfGenerating) return;
+
+  const apiKey = getStoredGeminiKey();
+  if (!apiKey) {
+    showTab("adminAdd");
+    $("aiConfigBox").open = true;
+    $("geminiApiKeyInput").focus();
+    msg("adminMessage", "先に「Gemini API設定」でAPIキーを保存してください。");
+    return;
+  }
+
+  if (!selectedPdfFile) {
+    msg("pdfGenerateStatus", "先にPDF資料を選択してください。");
+    return;
+  }
+
+  const model = getStoredGeminiModel();
+  const category = getCategoryDraft("pdf");
+  const count = Number($("pdfQuestionCount").value) || 8;
+  const difficulty = $("pdfDifficultySelect").value || "standard";
+  const userPrompt = $("pdfPromptInput").value.trim();
+
+  pdfGenerating = true;
+  msg("pdfGenerateStatus", "PDFを読み込み、AIで問題を作成しています（数秒〜十数秒かかります）...");
+  updatePdfGenerateButtonState();
+
+  try {
+    const base64Pdf = await readFileAsBase64(selectedPdfFile);
+    const drafts = await requestGeminiPdfQuestions({
+      apiKey,
+      model,
+      base64Pdf,
+      category,
+      count,
+      difficulty,
+      userPrompt
+    });
+
+    pdfGeneratedDrafts = drafts;
+    renderPdfGeneratedList();
+    msg("pdfGenerateStatus", `${drafts.length}問の問題案を生成しました！下のプレビューで内容を確認・編集してください。`);
+    $("pdfPreviewSection")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (error) {
+    msg("pdfGenerateStatus", error.message || "PDFからの問題生成中にエラーが発生しました。");
+  } finally {
+    pdfGenerating = false;
+    updatePdfGenerateButtonState();
+  }
+});
+
+$("registerPdfQuestionsBtn")?.addEventListener("click", async () => {
+  if (!isAdmin) return;
+  const toRegister = pdfGeneratedDrafts
+    .filter((item) => item.checked)
+    .map((item) => ({
+      question: item.question.trim(),
+      answer: item.answer.trim(),
+      explanation: item.explanation.trim()
+    }))
+    .filter((item) => item.question && item.answer);
+
+  if (!toRegister.length) {
+    msg("pdfGenerateStatus", "登録対象の問題が選択されていません。");
+    return;
+  }
+
+  const category = getCategoryDraft("pdf");
+  const updates = {};
+  toRegister.forEach((item) => {
+    const newKey = push(ref(db, "questions")).key;
+    updates[`questions/${newKey}`] = {
+      category,
+      question: item.question,
+      answer: item.answer,
+      explanation: item.explanation,
+      createdAt: serverTimestamp()
+    };
+  });
+
+  const btn = $("registerPdfQuestionsBtn");
+  btn.disabled = true;
+  btn.textContent = "登録中...";
+
+  try {
+    await update(ref(db), updates);
+    pdfGeneratedDrafts = [];
+    renderPdfGeneratedList();
+
+    categoryStates.pdf.touched = true;
+    categoryStates.pdf.pending = category;
+    setCategoryInputMode("pdf", "existing");
+    if ([...$("pdfExistingCategorySelect").options].some((opt) => opt.value === category)) {
+      $("pdfExistingCategorySelect").value = category;
+    }
+
+    const label = category ? `カテゴリ「${category}」に` : "未分類として";
+    msg("pdfGenerateStatus", `${label} ${toRegister.length}問を一括登録しました！`);
+  } catch {
+    msg("pdfGenerateStatus", "一括登録できませんでした。管理者設定とデータベースルールを確認してください。");
+    updatePdfSelectedSummary();
+  }
+});
+
+// --- Admin Question List & Bulk Delete ---
 function renderAdminCategoryOptions() {
   const select = $("adminCategorySelect");
   if (!select) return;

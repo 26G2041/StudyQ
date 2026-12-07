@@ -115,13 +115,17 @@
 
     <section id="adminAdd" class="tab card hidden">
       <div class="page-intro compact-intro"><p class="eyebrow">ADMINISTRATION</p><h1>問題管理</h1></div>
-      <div class="admin-tabs"><button type="button" class="secondary" data-admin-tab="adminManage">登録済み問題</button><button type="button" class="active" data-admin-tab="adminAdd">問題を追加</button></div>
+      <div class="admin-tabs">
+        <button type="button" class="secondary" data-admin-tab="adminManage">登録済み問題</button>
+        <button type="button" class="active" data-admin-tab="adminAdd">問題を追加</button>
+        <button type="button" class="secondary" data-admin-tab="adminPdf">✦ PDFから生成</button>
+      </div>
       <h2>新しい問題を追加</h2>
-      <p class="muted">新しい問題を登録します。問題または解答を入力すると「AIで補完」から残りの項目を自動生成できます。</p>
+      <p class="muted">新しい問題を1問ずつ登録します。問題または解答を入力すると「AIで補完」から残りの項目を自動生成できます。</p>
 
       <details id="aiConfigBox" class="ai-config-box">
         <summary>
-          <span class="ai-config-title"><span class="ai-sparkle" aria-hidden="true">✦</span>Gemini API設定（AI補完用）</span>
+          <span class="ai-config-title"><span class="ai-sparkle" aria-hidden="true">✦</span>Gemini API設定（AI補完・PDF問題生成共通）</span>
           <span id="aiConfigStatus" class="ai-status-badge is-unset">未設定</span>
           <span class="card-chevron" aria-hidden="true">⌄</span>
         </summary>
@@ -153,8 +157,8 @@
         <div class="category-field-header">
           <label id="categoryFieldLabel" for="existingCategorySelect">カテゴリ</label>
           <div class="segment-switch" role="tablist" aria-label="カテゴリの指定方法">
-            <button type="button" class="segment-option active" data-category-mode="existing" role="tab" aria-selected="true">既存から選択</button>
-            <button type="button" class="segment-option" data-category-mode="new" role="tab" aria-selected="false">＋ 新規作成</button>
+            <button type="button" class="segment-option active" data-category-target="add" data-category-mode="existing" role="tab" aria-selected="true">既存から選択</button>
+            <button type="button" class="segment-option" data-category-target="add" data-category-mode="new" role="tab" aria-selected="false">＋ 新規作成</button>
           </div>
         </div>
 
@@ -194,9 +198,133 @@
       <p id="adminMessage" class="muted" role="status"></p>
     </section>
 
+    <section id="adminPdf" class="tab card hidden">
+      <div class="page-intro compact-intro"><p class="eyebrow">ADMINISTRATION</p><h1>問題管理</h1></div>
+      <div class="admin-tabs">
+        <button type="button" class="secondary" data-admin-tab="adminManage">登録済み問題</button>
+        <button type="button" class="secondary" data-admin-tab="adminAdd">問題を追加</button>
+        <button type="button" class="active" data-admin-tab="adminPdf">✦ PDFから生成</button>
+      </div>
+      <h2>PDF資料から問題を一括生成</h2>
+      <p class="muted">講義スライドやテキストのPDFを読み取り、指定したプロンプト（出題方針）に沿って1問1答を自動作成します。</p>
+
+      <div id="pdfApiKeyNotice" class="pdf-api-notice hidden">
+        <span>⚠ Gemini APIキーが未設定です。「問題を追加」タブの「Gemini API設定」からキーを保存してください。</span>
+        <button type="button" class="secondary" data-admin-tab="adminAdd">API設定を開く</button>
+      </div>
+
+      <div class="pdf-step-card">
+        <div class="pdf-step-head"><span class="step-badge">STEP 1</span><h3>PDF資料を選択</h3></div>
+        <input id="pdfFileInput" type="file" accept="application/pdf" class="hidden">
+        <div id="pdfDropZone" class="pdf-dropzone" tabindex="0" role="button" aria-label="PDFファイルを選択またはドラッグ＆ドロップ">
+          <div class="pdf-drop-icon" aria-hidden="true">📄</div>
+          <p class="pdf-drop-title">クリックしてPDFを選択、またはここにドラッグ＆ドロップ</p>
+          <p class="pdf-drop-sub">対応形式：PDF（推奨サイズ 15MB以下）</p>
+        </div>
+        <div id="pdfFileInfo" class="pdf-file-info hidden">
+          <div class="pdf-file-meta">
+            <span class="pdf-file-badge">PDF</span>
+            <div class="pdf-file-text">
+              <strong id="pdfFileName">document.pdf</strong>
+              <span id="pdfFileSize" class="muted small">0 KB</span>
+            </div>
+          </div>
+          <button id="clearPdfFileBtn" type="button" class="ghost">ファイルを変更</button>
+        </div>
+      </div>
+
+      <div class="pdf-step-card">
+        <div class="pdf-step-head"><span class="step-badge">STEP 2</span><h3>登録先カテゴリと生成条件</h3></div>
+
+        <div class="category-field">
+          <div class="category-field-header">
+            <label id="pdfCategoryFieldLabel" for="pdfExistingCategorySelect">登録先カテゴリ</label>
+            <div class="segment-switch" role="tablist" aria-label="PDF生成問題のカテゴリ指定方法">
+              <button type="button" class="segment-option active" data-category-target="pdf" data-category-mode="existing" role="tab" aria-selected="true">既存から選択</button>
+              <button type="button" class="segment-option" data-category-target="pdf" data-category-mode="new" role="tab" aria-selected="false">＋ 新規作成</button>
+            </div>
+          </div>
+
+          <div id="pdfExistingCategoryPanel">
+            <select id="pdfExistingCategorySelect">
+              <option value="">未分類（カテゴリなし）</option>
+            </select>
+          </div>
+
+          <div id="pdfNewCategoryPanel" class="hidden">
+            <input id="pdfNewCategory" placeholder="新しいカテゴリ名を入力（例：情報処理試験 第1章）" autocomplete="off">
+            <p id="pdfCategoryDuplicateHint" class="field-hint hidden" role="status"></p>
+          </div>
+        </div>
+
+        <div class="pdf-options-grid">
+          <div>
+            <label for="pdfQuestionCount">生成する問題数</label>
+            <select id="pdfQuestionCount">
+              <option value="5">5問</option>
+              <option value="8" selected>8問（標準）</option>
+              <option value="12">12問</option>
+              <option value="15">15問</option>
+              <option value="20">20問</option>
+            </select>
+          </div>
+          <div>
+            <label for="pdfDifficultySelect">出題レベル・傾向</label>
+            <select id="pdfDifficultySelect">
+              <option value="standard" selected>標準（重要語句と要点のバランス）</option>
+              <option value="basic">基礎固め（基本用語・定義の定着）</option>
+              <option value="advanced">応用・試験対策（理解を問う実践問題）</option>
+            </select>
+          </div>
+        </div>
+
+        <label for="pdfPromptInput">生成プロンプト（AIへの指示）</label>
+        <div class="prompt-presets" aria-label="プロンプトのテンプレート">
+          <button type="button" class="preset-chip" data-prompt-preset="資料内の重要な専門用語・キーワードとその定義を中心に、テストに出やすい一問一答を作成してください。">重要語句・定義中心</button>
+          <button type="button" class="preset-chip" data-prompt-preset="資料の全体像と各セクションの要点を網羅するように、偏りなく問題を作成してください。">全体を網羅</button>
+          <button type="button" class="preset-chip" data-prompt-preset="数値・年号・公式・法則・分類など、正確に暗記すべき事項を重点的に出題してください。">数値・公式・分類</button>
+          <button type="button" class="preset-chip" data-prompt-preset="初学者でも理解しやすいように、基礎的な内容から順番にステップアップする問題を作成してください。">初学者向け・基礎</button>
+        </div>
+        <textarea id="pdfPromptInput" placeholder="例：第3章のネットワークプロトコルを中心に、略語の正式名称と役割を問う問題を作成してください。">資料内の重要な専門用語・キーワードとその定義を中心に、テストに出やすい一問一答を作成してください。</textarea>
+
+        <div class="pdf-generate-footer">
+          <button id="generateFromPdfBtn" type="button" class="ai-btn" disabled>
+            <span class="ai-sparkle" aria-hidden="true">✦</span>
+            <span id="generateFromPdfBtnLabel">PDFから問題を生成する</span>
+          </button>
+          <p id="pdfGenerateStatus" class="muted" role="status"></p>
+        </div>
+      </div>
+
+      <div id="pdfPreviewSection" class="pdf-preview-section hidden">
+        <div class="pdf-preview-header">
+          <div>
+            <span class="step-badge">STEP 3</span>
+            <h3>生成された問題のプレビュー・編集</h3>
+            <p class="muted small">内容を確認・修正し、登録したい問題にチェックを入れて一括登録してください。</p>
+          </div>
+          <div class="pdf-preview-controls">
+            <button id="pdfSelectAllBtn" type="button" class="ghost">すべて選択</button>
+            <button id="pdfDeselectAllBtn" type="button" class="ghost">すべて解除</button>
+          </div>
+        </div>
+
+        <div id="pdfGeneratedList" class="pdf-generated-list"></div>
+
+        <div class="pdf-register-bar">
+          <span id="pdfSelectedSummary" class="muted">0問を選択中</span>
+          <button id="registerPdfQuestionsBtn" type="button" class="primary-action">選択した問題をまとめて登録（0問）</button>
+        </div>
+      </div>
+    </section>
+
     <section id="adminManage" class="tab card hidden">
       <div class="page-intro compact-intro"><p class="eyebrow">ADMINISTRATION</p><h1>問題管理</h1></div>
-      <div class="admin-tabs"><button type="button" class="active" data-admin-tab="adminManage">登録済み問題</button><button type="button" class="secondary" data-admin-tab="adminAdd">問題を追加</button></div>
+      <div class="admin-tabs">
+        <button type="button" class="active" data-admin-tab="adminManage">登録済み問題</button>
+        <button type="button" class="secondary" data-admin-tab="adminAdd">問題を追加</button>
+        <button type="button" class="secondary" data-admin-tab="adminPdf">✦ PDFから生成</button>
+      </div>
       <h2>登録済み問題</h2>
       <p class="muted">カテゴリで絞り込み、問題・解答・解説を確認できます。不要な問題は個別またはカテゴリ単位で削除できます。</p>
       <label for="adminCategorySelect">表示するカテゴリ</label>

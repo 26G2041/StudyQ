@@ -37,12 +37,10 @@
   <section id="appView" class="hidden">
     <nav class="nav" aria-label="メインメニュー">
       <button class="active" data-tab="home">ホーム</button>
-      <button data-tab="quiz">問題演習</button>
-      <button data-tab="library">問題一覧</button>
-      <button data-tab="review">間違えた問題</button>
-      <button data-tab="history">学習記録</button>
-      <button id="adminAddNav" data-tab="adminAdd" class="hidden">問題を追加</button>
-      <button id="adminManageNav" data-tab="adminManage" class="hidden">問題を管理</button>
+      <button data-tab="quiz">学習</button>
+      <button data-tab="library">問題集</button>
+      <button data-tab="history">学習履歴</button>
+      <button id="adminNav" data-tab="adminPanel" class="hidden">管理</button>
     </nav>
 
     <section id="home" class="tab card">
@@ -55,7 +53,7 @@
       </div>
       <div class="row top-gap">
         <button data-go="quiz">問題演習へ</button>
-        <button class="secondary" data-go="review">間違えた問題を復習</button>
+        <button class="secondary" id="homeReviewBtn">間違えた問題を復習</button>
       </div>
     </section>
 
@@ -80,6 +78,14 @@
       </div>
       <div id="feedback" class="feedback hidden" role="status"></div>
       <button id="startQuizBtn" class="ghost top-gap">ランダム出題を開始</button>
+      <div class="inline-review">
+        <div>
+          <h3>間違えた問題を復習</h3>
+          <p class="muted small">過去に間違えた問題をもう一度解き直します。</p>
+          <p id="reviewCount" class="muted small">復習対象を確認中...</p>
+        </div>
+        <button id="startReviewBtn" class="secondary">復習する</button>
+      </div>
     </section>
 
     <section id="library" class="tab card hidden">
@@ -93,13 +99,6 @@
       <div id="learningLibraryList" class="learning-library-list"></div>
     </section>
 
-    <section id="review" class="tab card hidden">
-      <h2>間違えた問題の復習</h2>
-      <p class="muted">過去に間違えた問題から、まだ正解していないものを出題します。</p>
-      <p id="reviewCount"></p>
-      <button id="startReviewBtn">復習を始める</button>
-    </section>
-
     <section id="history" class="tab card hidden">
       <h2>学習記録</h2>
       <div class="statgrid">
@@ -110,9 +109,15 @@
       <div id="historyList" class="history-list"></div>
     </section>
 
-    <section id="adminAdd" class="tab card hidden">
-      <h2>問題を追加</h2>
-      <p class="muted">新しい問題を登録します。登録済み問題の確認・削除は「問題を管理」から行えます。</p>
+    <section id="adminPanel" class="tab card hidden">
+      <h2>問題管理</h2>
+      <div class="admin-tabs" role="tablist" aria-label="管理メニュー">
+        <button type="button" class="active" data-admin-tab="adminAdd">問題を追加</button>
+        <button type="button" data-admin-tab="adminManage">登録済み問題</button>
+      </div>
+      <div id="adminAdd" class="admin-subpanel">
+
+      <p class="muted">新しい問題を登録します。登録済み問題の確認・編集・削除は「登録済み問題」から行えます。</p>
       <label for="newCategory">カテゴリ
         <input id="newCategory" placeholder="例：英単語">
       </label>
@@ -127,10 +132,9 @@
       </label>
       <button id="addQuestionBtn">問題を登録</button>
       <p id="adminMessage" class="muted" role="status"></p>
-    </section>
-
-    <section id="adminManage" class="tab card hidden">
-      <h2>登録済み問題の管理</h2>
+      </div>
+      <div id="adminManage" class="admin-subpanel hidden">
+        <h3>登録済み問題</h3>
       <p class="muted">カテゴリで絞り込み、問題・解答・解説を確認できます。不要な問題は個別またはカテゴリ単位で削除できます。</p>
       <label for="adminCategorySelect">表示するカテゴリ</label>
       <select id="adminCategorySelect">
@@ -142,6 +146,7 @@
       </div>
       <p id="adminManageMessage" class="muted" role="status"></p>
       <div id="questionList" class="admin-question-list"></div>
+      </div>
     </section>
 
     <div class="row logout-row">

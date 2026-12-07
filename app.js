@@ -35,6 +35,7 @@ let answered = false;
 let activeMode = "quiz";
 let questionsListenerStarted = false;
 let profileListenerStarted = false;
+let editingQuestionId = null;
 
 const categoryStates = {
   add: {
@@ -400,6 +401,7 @@ onAuthStateChanged(auth, async (user) => {
   if (!user) {
     $("userLabel").textContent = "ログインしていません";
     isAdmin = false;
+    editingQuestionId = null;
     $("adminManageNav").classList.add("hidden");
     $("logoutBtn").classList.add("hidden");
     questions = {};
@@ -422,6 +424,9 @@ onAuthStateChanged(auth, async (user) => {
       questionsListenerStarted = true;
       onValue(ref(db, "questions"), (snapshot) => {
         questions = snapshot.val() || {};
+        if (editingQuestionId && !questions[editingQuestionId]) {
+          editingQuestionId = null;
+        }
         renderAdminCategoryOptions();
         renderAllCategorySelectors();
         renderCategoryOptions();
@@ -2216,13 +2221,24 @@ $("registerPdfQuestionsBtn")?.addEventListener("click", async () => {
   }
 });
 
-// --- Admin Question List & Bulk Delete ---
+// --- Admin Question List, Inline Edit & Bulk Delete ---
 function renderAdminCategoryOptions() {
   const select = $("adminCategorySelect");
   if (!select) return;
   const selected = select.value || "all";
   const statsMap = getCategoryStatsMap();
   const categories = Object.keys(statsMap).sort((a, b) => a.localeCompare(b, "ja"));
+
+  // 編集フォーム用datalistも最新化
+  const datalist = $("adminEditCategoryDatalist");
+  if (datalist) {
+    datalist.replaceChildren();
+    categories.forEach((cat) => {
+      const opt = document.createElement("option");
+      opt.value = cat;
+      datalist.appendChild(opt);
+    });
+  }
 
   select.replaceChildren();
   const allOption = document.createElement("option");
@@ -2294,17 +2310,160 @@ function renderAdminList() {
     return;
   }
 
-  container.innerHTML = list.map((item, index) => `
-    <details class="admin-question-card">
-      <summary><span class="card-number">${String(index + 1).padStart(2, "0")}</span><span class="admin-summary-text"><span class="pill">📖 ${escapeHtml(item._meta.displayCategory)}</span><b>${escapeHtml(item.question || "（問題文なし）")}</b></span><span class="card-chevron" aria-hidden="true">⌄</span></summary>
-      <div class="admin-question-body">
-        <div class="admin-question-detail"><b>正解</b><p>${escapeHtml(item.answer || "解答は登録されていません。")}</p></div>
-        <div class="admin-question-detail"><b>解説</b><p>${escapeHtml(item.explanation || "解説は登録されていません。")}</p></div>
-        <div class="admin-question-actions"><button class="danger" data-delete="${escapeHtml(item.id)}" type="button">削除</button></div>
-      </div>
-    </details>
-  `).join("");
+  container.innerHTML = list.map((item, index) => {
+    const numStr = String(index + 1).padStart(2, "0");
+    const isEditing = editingQuestionId === item.id;
 
+    if (isEditing) {
+      const currentNumVal = item._meta.number !== null ? String(item._meta.number) : "";
+      return `
+        <details class="admin-question-card is-editing" open>
+          <summary>
+            <span class="card-number">${numStr}</span>
+            <span class="admin-summary-text">
+              <span class="edit-mode-badge">✏ 編集中</span>
+              <span class="pill">📖 ${escapeHtml(item._meta.displayCategory)}</span>
+              <b>${escapeHtml(item.question || "（問題文なし）")}</b>
+            </span>
+            <span class="card-chevron" aria-hidden="true">⌄</span>
+          </summary>
+          <div class="admin-question-body">
+            <div class="admin-edit-form">
+              <div class="admin-edit-grid">
+                <label>カテゴリ（科目・テーマ）
+                  <input type="text" id="editCategoryInput" list="adminEditCategoryDatalist" value="${escapeHtml(item._meta.category)}" placeholder="未分類（空欄可）" autocomplete="off">
+                </label>
+                <label>ナンバー（任意）
+                  <div class="hash-input-wrap">
+                    <span class="hash-prefix" aria-hidden="true">#</span>
+                    <input type="number" id="editNumberInput" min="1" step="1" value="${escapeHtml(currentNumVal)}" placeholder="なし">
+                  </div>
+                </label>
+              </div>
+              <p class="admin-edit-hint">※ カテゴリは一覧から選択するか、新しい名前を直接入力できます。ナンバーを空欄にすると「ナンバーなし」になります。</p>
+              <label>問題文（必須）
+                <textarea id="editQuestionInput" rows="3" placeholder="問題文">${escapeHtml(item.question || "")}</textarea>
+              </label>
+              <label>正解（必須）
+                <input type="text" id="editAnswerInput" value="${escapeHtml(item.answer || "")}" placeholder="正解（文字列）">
+              </label>
+              <label>解説（任意）
+                <textarea id="editExplanationInput" rows="3" placeholder="任意の解説">${escapeHtml(item.explanation || "")}</textarea>
+              </label>
+              <div class="admin-question-actions">
+                <button type="button" class="secondary" data-cancel-edit>キャンセル</button>
+                <button type="button" class="primary-action" data-save-edit="${escapeHtml(item.id)}">変更を保存</button>
+              </div>
+            </div>
+          </div>
+        </details>
+      `;
+    }
+
+    return `
+      <details class="admin-question-card">
+        <summary><span class="card-number">${numStr}</span><span class="admin-summary-text"><span class="pill">📖 ${escapeHtml(item._meta.displayCategory)}</span><b>${escapeHtml(item.question || "（問題文なし）")}</b></span><span class="card-chevron" aria-hidden="true">⌄</span></summary>
+        <div class="admin-question-body">
+          <div class="admin-question-detail"><b>正解</b><p>${escapeHtml(item.answer || "解答は登録されていません。")}</p></div>
+          <div class="admin-question-detail"><b>解説</b><p>${escapeHtml(item.explanation || "解説は登録されていません。")}</p></div>
+          <div class="admin-question-actions">
+            <button class="secondary" data-edit="${escapeHtml(item.id)}" type="button">✏ 編集</button>
+            <button class="danger" data-delete="${escapeHtml(item.id)}" type="button">削除</button>
+          </div>
+        </div>
+      </details>
+    `;
+  }).join("");
+
+  // 編集開始ボタン
+  container.querySelectorAll("[data-edit]").forEach((button) => {
+    button.addEventListener("click", () => {
+      if (!isAdmin) return;
+      editingQuestionId = button.dataset.edit;
+      msg("adminManageMessage", "");
+      renderAdminList();
+      $("editQuestionInput")?.focus();
+    });
+  });
+
+  // 編集キャンセルボタン
+  container.querySelectorAll("[data-cancel-edit]").forEach((button) => {
+    button.addEventListener("click", () => {
+      editingQuestionId = null;
+      msg("adminManageMessage", "編集をキャンセルしました。");
+      renderAdminList();
+    });
+  });
+
+  // 編集保存ボタン
+  container.querySelectorAll("[data-save-edit]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      if (!isAdmin) return;
+      const questionId = button.dataset.saveEdit;
+      if (!questionId || !questions[questionId]) return;
+
+      let rawCat = ($("editCategoryInput")?.value || "").trim();
+      let rawNumStr = ($("editNumberInput")?.value || "").trim();
+
+      // カテゴリ欄に「英単語 #2」のように入力された場合の自動分離
+      const hashMatch = rawCat.match(/^(.*?)\s*#(\d+)$/);
+      if (hashMatch) {
+        rawCat = hashMatch[1].trim();
+        if (!rawNumStr) {
+          rawNumStr = hashMatch[2];
+        }
+      }
+
+      // 既存カテゴリと表記ゆれ（大文字小文字・空白）のみ違う場合は既存カテゴリ名に統一
+      const matchedCat = getSortedBaseCategories().find(
+        (cat) => normalize(cat) === normalize(rawCat)
+      );
+      const category = matchedCat || rawCat;
+
+      let numberVal = null;
+      if (rawNumStr !== "") {
+        const parsed = Number(rawNumStr);
+        if (!Number.isInteger(parsed) || parsed <= 0) {
+          msg("adminManageMessage", "ナンバーは1以上の整数で入力してください（空欄でナンバーなし）。");
+          $("editNumberInput")?.focus();
+          return;
+        }
+        numberVal = parsed;
+      }
+
+      const question = ($("editQuestionInput")?.value || "").trim();
+      const answer = ($("editAnswerInput")?.value || "").trim();
+      const explanation = ($("editExplanationInput")?.value || "").trim();
+
+      if (!question || !answer) {
+        msg("adminManageMessage", "問題文と正解は必須です。");
+        (!question ? $("editQuestionInput") : $("editAnswerInput"))?.focus();
+        return;
+      }
+
+      button.disabled = true;
+      button.textContent = "保存中...";
+
+      try {
+        await update(ref(db, `questions/${questionId}`), {
+          category,
+          number: numberVal,
+          question,
+          answer,
+          explanation,
+          updatedAt: serverTimestamp()
+        });
+        editingQuestionId = null;
+        msg("adminManageMessage", "問題を更新しました。");
+      } catch {
+        button.disabled = false;
+        button.textContent = "変更を保存";
+        msg("adminManageMessage", "更新できませんでした。管理者設定とデータベースルールを確認してください。");
+      }
+    });
+  });
+
+  // 個別削除ボタン
   container.querySelectorAll("[data-delete]").forEach((button) => {
     button.addEventListener("click", async () => {
       if (!isAdmin) return;
@@ -2314,6 +2473,9 @@ function renderAdminList() {
       if (!confirm(`次の問題を削除しますか？\n\n${title}\n\nこの操作は取り消せません。`)) return;
       button.disabled = true;
       try {
+        if (editingQuestionId === button.dataset.delete) {
+          editingQuestionId = null;
+        }
         await remove(ref(db, `questions/${button.dataset.delete}`));
         msg("adminManageMessage", "問題を削除しました。");
       } catch {
@@ -2326,12 +2488,14 @@ function renderAdminList() {
 
 $("adminCategorySelect").addEventListener("change", () => {
   msg("adminManageMessage", "");
+  editingQuestionId = null;
   populateNumberFilterSelect($("adminNumberSelect"), $("adminCategorySelect").value, { includeWhenAll: true });
   renderAdminList();
 });
 
 $("adminNumberSelect").addEventListener("change", () => {
   msg("adminManageMessage", "");
+  editingQuestionId = null;
   renderAdminList();
 });
 
@@ -2364,6 +2528,7 @@ $("deleteCategoryBtn").addEventListener("click", async () => {
   const button = $("deleteCategoryBtn");
   button.disabled = true;
   try {
+    editingQuestionId = null;
     await update(ref(db), updates);
     msg("adminManageMessage", `${targetName}の${matched.length}問を削除しました。`);
   } catch {

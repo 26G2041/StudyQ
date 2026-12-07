@@ -10,6 +10,63 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;800&family=Shippori+Mincho:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./style.css">
+  <style>
+    /* 管理者用：問題インライン編集フォーム */
+    .admin-question-card.is-editing {
+      border-color: #234d3e;
+      box-shadow: 0 6px 20px rgba(35, 77, 62, 0.12);
+    }
+    .edit-mode-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 700;
+      background: #234d3e;
+      color: #fff;
+      margin-right: 6px;
+    }
+    .admin-edit-form {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding-top: 4px;
+    }
+    .admin-edit-grid {
+      display: grid;
+      grid-template-columns: 1fr 160px;
+      gap: 12px;
+      align-items: end;
+    }
+    @media (max-width: 600px) {
+      .admin-edit-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    .admin-edit-form label {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 0.85rem;
+      font-weight: 700;
+      margin: 0;
+    }
+    .admin-edit-hint {
+      font-size: 0.78rem;
+      font-weight: 400;
+      color: #6b7280;
+      margin: 0;
+    }
+    .admin-question-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: flex-end;
+      margin-top: 8px;
+    }
+  </style>
   <script type="module" src="./app.js"></script>
 </head>
 <body>
@@ -430,7 +487,8 @@
         <button type="button" class="secondary" data-admin-tab="adminPdf">✦ PDFから自動作成</button>
       </div>
       <h2>登録済みの問題一覧</h2>
-      <p class="muted">カテゴリとナンバー（#1, #2...）で絞り込み、問題・解答・解説の確認や削除ができます。</p>
+      <p class="muted">カテゴリとナンバー（#1, #2...）で絞り込み、問題・解答・解説の編集や削除ができます。</p>
+      <datalist id="adminEditCategoryDatalist"></datalist>
       <div class="filter-grid-2">
         <div>
           <label for="adminCategorySelect">表示するカテゴリ</label>

@@ -3,7 +3,8 @@ import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   onAuthStateChanged,
-  signOut
+  signOut,
+  sendPasswordResetEmail
 } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
 import {
   ref,
@@ -101,8 +102,11 @@ const msg = (id, text) => {
   const el = $(id);
   if (el) el.textContent = text;
 };
+let sessionResults = [];
+let lastQuizOptions = { mode: "quiz", category: "all", number: "all" };
+
 const normalize = (value) =>
-  String(value ?? "").trim().toLocaleLowerCase().replace(/\s+/g, " ");
+  String(value ?? "").normalize("NFKC").trim().toLocaleLowerCase().replace(/\s+/g, " ");
 const values = (object) =>
   Object.entries(object || {}).map(([id, value]) => ({ id, ...value }));
 const attempts = () =>
@@ -395,6 +399,8 @@ function friendly(error) {
     "auth/email-already-in-use": "このメールアドレスは登録済みです。",
     "auth/invalid-email": "メールアドレスの形式を確認してください。",
     "auth/invalid-credential": "メールアドレスまたはパスワードを確認してください。",
+    "auth/user-not-found": "このメールアドレスは登録されていません。",
+    "auth/too-many-requests": "試行回数が多すぎます。しばらく時間をおいて再度お試しください。",
     "auth/network-request-failed": "ネットワーク接続を確認してください。"
   };
   return messages[error.code] || "処理できませんでした。入力内容とFirebase設定を確認してください。";
@@ -436,10 +442,27 @@ document.querySelectorAll("[data-admin-tab]").forEach((button) => {
   });
 });
 
-$("loginBtn").addEventListener("click", async () => {
+$("authForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
   try {
     await signInWithEmailAndPassword(auth, $("email").value.trim(), $("password").value);
     msg("authMessage", "ログインしました。");
+  } catch (error) {
+    msg("authMessage", friendly(error));
+  }
+});
+
+$("resetPasswordBtn").addEventListener("click", async () => {
+  const email = $("email").value.trim();
+  if (!email) {
+    msg("authMessage", "パスワードを再設定するメールアドレスを上の欄に入力してください。");
+    $("email").focus();
+    return;
+  }
+  try {
+    msg("authMessage", "再設定メールを送信しています...");
+    await sendPasswordResetEmail(auth, email);
+    msg("authMessage", `${email} 宛にパスワード再設定メールを送信しました。受信トレイをご確認ください。`);
   } catch (error) {
     msg("authMessage", friendly(error));
   }
@@ -921,20 +944,53 @@ $("libraryNumberSelect").addEventListener("change", () => {
 });
 
 // --- Quiz Execution ---
-function start(mode) {
+function start(mode, customQuestions = null) {
   const allQuestions = getAllEnrichedQuestions();
   const selectedCategory = $("quizCategorySelect").value;
   const selectedNumber = $("quizNumberSelect").value || "all";
+  const orderMode = $("quizOrderSelect")?.value || "random";
+  const limitValue = $("quizLimitSelect")?.value || "all";
 
-  let filtered = allQuestions.filter((item) =>
-    matchesCategoryAndNumber(item, selectedCategory, selectedNumber)
-  );
+  lastQuizOptions = { mode, category: selectedCategory, number: selectedNumber };
+  sessionResults = [];
+  $("quizResultCard")?.classList.add("hidden");
 
-  if (mode === "review") {
-    filtered = filtered.filter((item) => Boolean(profile.mistakes?.[item.id]));
+  let filtered;
+  if (Array.isArray(customQuestions)) {
+    filtered = [...customQuestions];
+  } else {
+    filtered = allQuestions.filter((item) =>
+      matchesCategoryAndNumber(item, selectedCategory, selectedNumber)
+    );
+    if (mode === "review") {
+      filtered = filtered.filter((item) => Boolean(profile.mistakes?.[item.id]));
+    }
   }
 
-  currentSet = filtered.sort(() => Math.random() - 0.5);
+  if (orderMode === "random") {
+    for (let i = filtered.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [filtered[i], filtered[j]] = [filtered[j], filtered[i]];
+    }
+  } else {
+    filtered.sort((a, b) => {
+      const metaA = a._meta || parseQuestionMeta(a);
+      const metaB = b._meta || parseQuestionMeta(b);
+      const numA = metaA.number ?? Number.MAX_SAFE_INTEGER;
+      const numB = metaB.number ?? Number.MAX_SAFE_INTEGER;
+      if (numA !== numB) return numA - numB;
+      return (a.createdAt || 0) - (b.createdAt || 0);
+    });
+  }
+
+  if (!Array.isArray(customQuestions) && limitValue !== "all") {
+    const limit = Number.parseInt(limitValue, 10);
+    if (Number.isInteger(limit) && limit > 0) {
+      filtered = filtered.slice(0, limit);
+    }
+  }
+
+  currentSet = filtered;
   currentIndex = 0;
   activeMode = mode;
 
@@ -971,6 +1027,103 @@ function showQuestion() {
   $("nextBtn").disabled = true;
   $("feedback").classList.add("hidden");
   $("quizStage").classList.add("is-active");
+  $("answerInput").focus();
+}
+
+function renderQuizFeedback(record) {
+  const { question, userAnswer, correct } = record;
+  const feedback = $("feedback");
+  feedback.classList.remove("hidden", "good", "bad");
+  feedback.classList.add(correct ? "good" : "bad");
+
+  const explanationHtml = question.explanation
+    ? `<br>解説：${escapeHtml(question.explanation)}`
+    : "";
+
+  if (correct) {
+    const label = record.selfCorrected ? "✓ 正解！（自己採点で正解に変更）" : "✓ 正解！";
+    feedback.innerHTML = `
+      <div class="feedback-header">
+        <b>${label}</b>
+      </div>
+      正解：${escapeHtml(question.answer)}${explanationHtml}
+    `;
+  } else {
+    feedback.innerHTML = `
+      <div class="feedback-header">
+        <b>🔖 不正解（復習リストに追加しました）</b>
+        <button id="overrideCorrectBtn" type="button" class="secondary small-btn">自分の回答を正解にする</button>
+      </div>
+      あなたの解答：${escapeHtml(userAnswer)}<br>
+      正解：${escapeHtml(question.answer)}${explanationHtml}
+    `;
+
+    $("overrideCorrectBtn")?.addEventListener("click", async () => {
+      if (!currentUser || record.correct) return;
+      record.correct = true;
+      record.selfCorrected = true;
+      renderQuizFeedback(record);
+
+      const updates = {};
+      if (record.attemptId) {
+        updates[`users/${currentUser.uid}/attempts/${record.attemptId}/correct`] = true;
+        updates[`users/${currentUser.uid}/attempts/${record.attemptId}/selfCorrected`] = true;
+      }
+      updates[`users/${currentUser.uid}/mistakes/${question.id}`] = null;
+
+      try {
+        await update(ref(db), updates);
+        msg("globalMessage", "自分の回答を正解として記録しました。");
+      } catch {
+        msg("globalMessage", "学習記録を更新できませんでした。通信状態を確認してください。");
+      }
+    });
+  }
+}
+
+function showQuizResult() {
+  const resultCard = $("quizResultCard");
+  if (!resultCard) return;
+
+  const total = sessionResults.length;
+  const correctCount = sessionResults.filter((item) => item.correct).length;
+  const rate = total ? Math.round((correctCount / total) * 100) : 0;
+  const wrongItems = sessionResults.filter((item) => !item.correct);
+
+  $("resultTotal").textContent = `${total}問`;
+  $("resultCorrect").textContent = `${correctCount}問`;
+  $("resultRate").textContent = `${rate}%`;
+
+  const retryWrongBtn = $("retryWrongBtn");
+  const wrongSection = $("resultWrongSection");
+  const wrongList = $("resultWrongList");
+
+  if (wrongItems.length > 0) {
+    retryWrongBtn.disabled = false;
+    retryWrongBtn.textContent = `🔖 今回間違えた問題だけを解き直す（${wrongItems.length}問）`;
+    wrongSection.classList.remove("hidden");
+    wrongList.innerHTML = wrongItems
+      .map(
+        (item) => `
+          <div class="result-wrong-item">
+            <div class="result-wrong-q">${escapeHtml(item.question.question)}</div>
+            <div class="result-wrong-meta">
+              <span>あなたの解答：<strong>${escapeHtml(item.userAnswer || "（未入力）")}</strong></span>
+              <span>正解：<strong>${escapeHtml(item.question.answer)}</strong></span>
+            </div>
+          </div>
+        `
+      )
+      .join("");
+  } else {
+    retryWrongBtn.disabled = true;
+    retryWrongBtn.textContent = "🎉 全問正解です！";
+    wrongSection.classList.add("hidden");
+    wrongList.innerHTML = "";
+  }
+
+  resultCard.classList.remove("hidden");
+  resultCard.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 $("startQuizBtn").addEventListener("click", () => start("quiz"));
@@ -978,7 +1131,21 @@ $("startReviewBtn").addEventListener("click", () => start("review"));
 $("startReviewBtnLegacy")?.addEventListener("click", () => start("review"));
 
 $("answerInput").addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && !$("checkBtn").disabled) $("checkBtn").click();
+  if (event.key === "Enter" && !event.isComposing && !event.repeat && !$("checkBtn").disabled) {
+    event.preventDefault();
+    event.stopPropagation();
+    $("checkBtn").click();
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.isComposing || event.repeat) return;
+  const quizSection = $("quiz");
+  if (!quizSection || quizSection.classList.contains("hidden")) return;
+  if (answered && !$("nextBtn").disabled) {
+    event.preventDefault();
+    $("nextBtn").click();
+  }
 });
 
 $("checkBtn").addEventListener("click", async () => {
@@ -997,16 +1164,17 @@ $("checkBtn").addEventListener("click", async () => {
   $("checkBtn").disabled = true;
   $("nextBtn").disabled = false;
 
-  const feedback = $("feedback");
-  feedback.classList.remove("hidden", "good", "bad");
-  feedback.classList.add(correct ? "good" : "bad");
-  feedback.innerHTML = `
-    <b>${correct ? "✓ 正解！" : "🔖 不正解（復習リストに追加しました）"}</b><br>
-    正解：${escapeHtml(question.answer)}
-    ${question.explanation ? `<br>解説：${escapeHtml(question.explanation)}` : ""}
-  `;
-
   const attemptId = push(ref(db, `users/${currentUser.uid}/attempts`)).key;
+  const record = {
+    question,
+    userAnswer,
+    correct,
+    selfCorrected: false,
+    attemptId
+  };
+  sessionResults.push(record);
+  renderQuizFeedback(record);
+
   const updates = {};
   updates[`users/${currentUser.uid}/attempts/${attemptId}`] = {
     questionId: question.id,
@@ -1037,9 +1205,20 @@ $("nextBtn").addEventListener("click", () => {
     $("answerInput").disabled = true;
     $("checkBtn").disabled = true;
     $("nextBtn").disabled = true;
+    showQuizResult();
     return;
   }
   showQuestion();
+});
+
+$("retryWrongBtn")?.addEventListener("click", () => {
+  const wrongQuestions = sessionResults.filter((item) => !item.correct).map((item) => item.question);
+  if (!wrongQuestions.length) return;
+  start("review", wrongQuestions);
+});
+
+$("retrySameSessionBtn")?.addEventListener("click", () => {
+  start(lastQuizOptions.mode);
 });
 
 // --- Gemini API Configuration ---

@@ -251,16 +251,21 @@
     <div class="exlibris-badge">STUDYQ ・ ONE-QUESTION ONE-ANSWER</div>
     <h1>StudyQ へようこそ</h1>
     <p class="muted">友人やクラスメートと問題集を共有し、一つずつ知識を積み重ねていきましょう。</p>
-    <label>メールアドレス
-      <input id="email" type="email" autocomplete="email" placeholder="name@example.com">
-    </label>
-    <label>パスワード
-      <input id="password" type="password" autocomplete="current-password" placeholder="6文字以上">
-    </label>
-    <div class="row">
-      <button id="loginBtn">ログイン</button>
-      <button id="signupBtn" class="secondary">新規登録</button>
-    </div>
+    <form id="authForm" novalidate>
+      <label for="email">メールアドレス
+        <input id="email" type="email" autocomplete="email" placeholder="name@example.com" required>
+      </label>
+      <label for="password">パスワード
+        <input id="password" type="password" autocomplete="current-password" placeholder="6文字以上" required>
+      </label>
+      <div class="row">
+        <button id="loginBtn" type="submit">ログイン</button>
+        <button id="signupBtn" type="button" class="secondary">新規登録</button>
+      </div>
+      <div class="auth-reset-row">
+        <button id="resetPasswordBtn" type="button" class="text-button">パスワードをお忘れの方はこちら（再設定メール送信）</button>
+      </div>
+    </form>
     <p id="authMessage" class="muted" role="status"></p>
   </section>
 
@@ -307,6 +312,24 @@
             <select id="quizNumberSelect" disabled><option value="all">すべてのナンバー</option></select>
           </div>
         </div>
+        <div class="filter-grid-2 top-gap-sm">
+          <div>
+            <label for="quizOrderSelect">出題順</label>
+            <select id="quizOrderSelect">
+              <option value="random">ランダム出題</option>
+              <option value="sequential">ナンバー・登録順</option>
+            </select>
+          </div>
+          <div>
+            <label for="quizLimitSelect">出題数</label>
+            <select id="quizLimitSelect">
+              <option value="all">すべて出題</option>
+              <option value="10">10問</option>
+              <option value="20">20問</option>
+              <option value="30">30問</option>
+            </select>
+          </div>
+        </div>
         <div id="quizSpineBar" class="quiz-spine-bar hidden" aria-label="ナンバークイック選択"></div>
         <p id="quizFilterSummary" class="filter-summary-text" aria-live="polite">対象：0問</p>
         <div class="quiz-mode-row">
@@ -327,6 +350,23 @@
           <button id="nextBtn" class="secondary" disabled>次の問題へ →</button>
         </div>
         <div id="feedback" class="feedback hidden" role="status"></div>
+      </div>
+      <div id="quizResultCard" class="quiz-result card hidden" aria-live="polite">
+        <div class="exlibris-badge">SESSION RESULT ・ 演習結果</div>
+        <h2>今回の演習結果</h2>
+        <div class="statgrid">
+          <div class="stat"><span class="muted">出題数</span><strong id="resultTotal">0</strong></div>
+          <div class="stat"><span class="muted">正解数</span><strong id="resultCorrect">0</strong></div>
+          <div class="stat"><span class="muted">正答率</span><strong id="resultRate">0%</strong></div>
+        </div>
+        <div class="quiz-result-actions">
+          <button id="retryWrongBtn" class="primary-action" type="button">🔖 今回間違えた問題だけを解き直す（0問）</button>
+          <button id="retrySameSessionBtn" class="secondary" type="button">もう一度同じ条件で解く</button>
+        </div>
+        <div id="resultWrongSection" class="result-wrong-section hidden">
+          <h3>今回間違えた問題</h3>
+          <div id="resultWrongList" class="result-wrong-list"></div>
+        </div>
       </div>
     </section>
 

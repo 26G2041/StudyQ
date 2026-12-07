@@ -966,3 +966,54 @@ details[open] > summary .card-chevron { transform: rotate(180deg); }
   .home-actions button { width: 100%; }
   .admin-tabs button { min-width: 0; flex: 1; padding: 10px 8px; font-size: .78rem; }
 }
+
+/* --- UX Improvements: Auth Reset, Self-Scoring, Result Card --- */
+.top-gap-sm { margin-top: 10px; }
+.auth-reset-row { margin-top: 10px; text-align: right; }
+.feedback-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.quiz-result {
+  margin-top: 18px;
+  border: 1.5px solid #234d3e;
+}
+.quiz-result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+.result-wrong-section {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px dashed #d8cab3;
+}
+.result-wrong-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+.result-wrong-item {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #fdf7f7;
+  border: 1px solid #eccaca;
+}
+.result-wrong-q {
+  font-weight: 700;
+  margin-bottom: 6px;
+  color: #2b2121;
+}
+.result-wrong-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: .86rem;
+  color: #5c3b3b;
+}

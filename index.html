@@ -138,9 +138,9 @@
             <div>
               <label for="geminiModelSelect">使用モデル</label>
               <select id="geminiModelSelect">
-                <option value="gemini-3.8-flash">gemini-3.8-flash（推奨・標準）</option>
-                <option value="gemini-4-neon">gemini-4-neon（高速）</option>
-                <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite（軽量）</option>
+                <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite（最速・おすすめ）</option>
+                <option value="gemini-4-neon">gemini-4-neon（高速・高精度）</option>
+                <option value="gemini-3.8-flash">gemini-3.8-flash（標準）</option>
               </select>
             </div>
           </div>
@@ -206,7 +206,7 @@
         <button type="button" class="active" data-admin-tab="adminPdf">✦ PDFから生成</button>
       </div>
       <h2>PDF資料から問題を一括生成</h2>
-      <p class="muted">講義スライドやテキストのPDFを読み取り、指定したプロンプト（出題方針）に沿って1問1答を自動作成します。</p>
+      <p class="muted">ブラウザ内でPDFテキストを高速抽出し、指定プロンプトに沿って1問1答をリアルタイム生成します。</p>
 
       <div id="pdfApiKeyNotice" class="pdf-api-notice hidden">
         <span>⚠ Gemini APIキーが未設定です。「問題を追加」タブの「Gemini API設定」からキーを保存してください。</span>
@@ -219,7 +219,7 @@
         <div id="pdfDropZone" class="pdf-dropzone" tabindex="0" role="button" aria-label="PDFファイルを選択またはドラッグ＆ドロップ">
           <div class="pdf-drop-icon" aria-hidden="true">📄</div>
           <p class="pdf-drop-title">クリックしてPDFを選択、またはここにドラッグ＆ドロップ</p>
-          <p class="pdf-drop-sub">対応形式：PDF（推奨サイズ 15MB以下）</p>
+          <p class="pdf-drop-sub">対応形式：PDF（ブラウザ内でテキストを高速抽出します）</p>
         </div>
         <div id="pdfFileInfo" class="pdf-file-info hidden">
           <div class="pdf-file-meta">
@@ -257,7 +257,7 @@
           </div>
         </div>
 
-        <div class="pdf-options-grid">
+        <div class="pdf-options-grid-3">
           <div>
             <label for="pdfQuestionCount">生成する問題数</label>
             <select id="pdfQuestionCount">
@@ -269,11 +269,15 @@
             </select>
           </div>
           <div>
+            <label for="pdfPageRangeInput">対象ページ（任意）</label>
+            <input id="pdfPageRangeInput" type="text" placeholder="全ページ（例: 1-10, 15）" autocomplete="off">
+          </div>
+          <div>
             <label for="pdfDifficultySelect">出題レベル・傾向</label>
             <select id="pdfDifficultySelect">
-              <option value="standard" selected>標準（重要語句と要点のバランス）</option>
-              <option value="basic">基礎固め（基本用語・定義の定着）</option>
-              <option value="advanced">応用・試験対策（理解を問う実践問題）</option>
+              <option value="standard" selected>標準（重要語句と要点）</option>
+              <option value="basic">基礎固め（基本用語・定義）</option>
+              <option value="advanced">応用・試験対策（理解・実践）</option>
             </select>
           </div>
         </div>

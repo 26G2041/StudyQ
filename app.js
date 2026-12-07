@@ -19,8 +19,11 @@ import {
 const $ = (id) => document.getElementById(id);
 const GEMINI_KEY_STORAGE = "studyq_gemini_api_key";
 const GEMINI_MODEL_STORAGE = "studyq_gemini_model";
-const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
-const MAX_PDF_BYTES = 18 * 1024 * 1024; // 18MB (Gemini inlineData 20MB制限に余裕を持たせる)
+const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+const MAX_PDF_BYTES = 25 * 1024 * 1024;
+const MAX_EXTRACTED_CHARS = 36000;
+const PDFJS_CDN_URL = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs";
+const PDFJS_WORKER_URL = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs";
 
 let currentUser = null;
 let isAdmin = false;
@@ -64,6 +67,7 @@ let aiUndoSnapshot = null;
 let selectedPdfFile = null;
 let pdfGenerating = false;
 let pdfGeneratedDrafts = [];
+let pdfjsLibPromise = null;
 
 const msg = (id, text) => {
   const el = $(id);
@@ -345,7 +349,6 @@ function start(mode) {
   const allQuestions = values(questions);
   let filtered = allQuestions;
 
-  // カテゴリ選択は通常の問題演習にだけ適用。復習は全カテゴリから抽出する。
   if (mode === "quiz") {
     const selectedCategory = $("quizCategorySelect").value;
     if (selectedCategory !== "all") {
@@ -760,6 +763,42 @@ function handleGeminiHttpError(response, data) {
   return new Error(`AI処理に失敗しました（${apiMsg}）`);
 }
 
+async function fetchGeminiWithFastConfig(endpoint, apiKey, payload) {
+  const fastPayload = {
+    ...payload,
+    generationConfig: {
+      ...(payload.generationConfig || {}),
+      thinkingConfig: { thinkingBudget: 0 }
+    }
+  };
+
+  let response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": apiKey
+    },
+    body: JSON.stringify(fastPayload)
+  });
+
+  if (response.status === 400) {
+    const errData = await response.clone().json().catch(() => ({}));
+    const errText = String(errData?.error?.message || "").toLowerCase();
+    if (errText.includes("thinking") || errText.includes("unknown name")) {
+      response = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey
+        },
+        body: JSON.stringify(payload)
+      });
+    }
+  }
+
+  return response;
+}
+
 async function requestGeminiCompletion({ apiKey, model, category, question, answer, explanation }) {
   const missingFields = [];
   if (!question) missingFields.push("question（問題文）");
@@ -767,44 +806,30 @@ async function requestGeminiCompletion({ apiKey, model, category, question, answ
   if (!explanation) missingFields.push("explanation（わかりやすい解説）");
 
   const prompt = [
-    "あなたは一問一答学習アプリ「StudyQ」の問題作成アシスタントです。",
-    "与えられた入力内容をもとに、空欄になっている項目（問題文・正解・解説）を自然な日本語で補完してください。",
-    "",
-    "【厳守ルール】",
-    "- すでに入力済みの項目は意味や表現を変えず、そのまま尊重すること。",
-    "- answer（正解）は一問一答で入力回答しやすい簡潔な語句・短文にすること。",
-    "- explanation（解説）は学習者が理解を深められるよう、2〜4文程度で簡潔かつ丁寧にまとめること。",
-    "- カテゴリ名そのものを出力に含める必要はありません。",
-    "",
-    `【カテゴリ】${category || "指定なし"}`,
-    `【現在の問題文】${question || "（未入力：作成してください）"}`,
-    `【現在の正解】${answer || "（未入力：作成してください）"}`,
-    `【現在の解説】${explanation || "（未入力：作成してください）"}`,
-    `【補完対象】${missingFields.join("、")}`
+    "一問一答学習アプリ「StudyQ」の問題作成アシスタントとして、空欄項目を日本語で補完してください。",
+    "ルール: 既入力項目は尊重 / answerは入力回答しやすい簡潔な語句 / explanationは2〜3文の簡潔な解説。",
+    `カテゴリ: ${category || "指定なし"}`,
+    `問題文: ${question || "（作成）"}`,
+    `正解: ${answer || "（作成）"}`,
+    `解説: ${explanation || "（作成）"}`,
+    `補完対象: ${missingFields.join("、")}`
   ].join("\n");
 
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-goog-api-key": apiKey
-    },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: "OBJECT",
-          properties: {
-            question: { type: "STRING", description: "一問一答の問題文" },
-            answer: { type: "STRING", description: "簡潔な正解" },
-            explanation: { type: "STRING", description: "学習者向けのわかりやすい解説" }
-          },
-          required: ["question", "answer", "explanation"]
-        }
+  const response = await fetchGeminiWithFastConfig(endpoint, apiKey, {
+    contents: [{ parts: [{ text: prompt }] }],
+    generationConfig: {
+      responseMimeType: "application/json",
+      responseSchema: {
+        type: "OBJECT",
+        properties: {
+          question: { type: "STRING" },
+          answer: { type: "STRING" },
+          explanation: { type: "STRING" }
+        },
+        required: ["question", "answer", "explanation"]
       }
-    })
+    }
   });
 
   const data = await response.json().catch(() => ({}));
@@ -935,7 +960,163 @@ $("addQuestionBtn").addEventListener("click", async () => {
 
 updateAiAssistState();
 
-// --- PDF Question Generator ---
+// --- Fast Browser-Side PDF Text Extractor & Streaming Generator ---
+async function getPdfJs() {
+  if (!pdfjsLibPromise) {
+    pdfjsLibPromise = import(PDFJS_CDN_URL).then((lib) => {
+      if (lib?.GlobalWorkerOptions) {
+        lib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_URL;
+      }
+      return lib;
+    });
+  }
+  return pdfjsLibPromise;
+}
+
+function parsePageRange(rangeInput, totalPages) {
+  const cleaned = String(rangeInput || "").trim();
+  if (!cleaned) {
+    return Array.from({ length: totalPages }, (_, idx) => idx + 1);
+  }
+  const pageSet = new Set();
+  cleaned.split(/[,、\s]+/).forEach((part) => {
+    if (!part) return;
+    const match = part.match(/^(\d+)\s*[-〜~]\s*(\d+)$/);
+    if (match) {
+      const start = Math.max(1, Math.min(Number(match[1]), Number(match[2])));
+      const end = Math.min(totalPages, Math.max(Number(match[1]), Number(match[2])));
+      for (let p = start; p <= end; p += 1) pageSet.add(p);
+    } else if (/^\d+$/.test(part)) {
+      const pageNum = Number(part);
+      if (pageNum >= 1 && pageNum <= totalPages) pageSet.add(pageNum);
+    }
+  });
+  const sorted = [...pageSet].sort((a, b) => a - b);
+  return sorted.length ? sorted : Array.from({ length: totalPages }, (_, idx) => idx + 1);
+}
+
+async function extractPdfContentFast(file, rangeInput) {
+  try {
+    const pdfjsLib = await getPdfJs();
+    const arrayBuffer = await file.arrayBuffer();
+    const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
+    const pdfDoc = await loadingTask.promise;
+    const totalPages = pdfDoc.numPages;
+    const targetPages = parsePageRange(rangeInput, totalPages);
+
+    const chunks = [];
+    let totalChars = 0;
+    let extractedCount = 0;
+
+    for (const pageNum of targetPages) {
+      const page = await pdfDoc.getPage(pageNum);
+      const textContent = await page.getTextContent();
+      const pageText = textContent.items
+        .map((item) => item.str || "")
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim();
+
+      if (pageText) {
+        const block = `[Page ${pageNum}]\n${pageText}`;
+        if (totalChars + block.length > MAX_EXTRACTED_CHARS) {
+          const remain = Math.max(0, MAX_EXTRACTED_CHARS - totalChars);
+          if (remain > 200) {
+            chunks.push(block.slice(0, remain));
+            extractedCount += 1;
+          }
+          break;
+        }
+        chunks.push(block);
+        totalChars += block.length;
+        extractedCount += 1;
+      }
+    }
+
+    const combinedText = chunks.join("\n\n");
+    if (combinedText.trim().length >= 80) {
+      return {
+        mode: "text",
+        text: combinedText,
+        totalPages,
+        extractedPages: extractedCount
+      };
+    }
+    return { mode: "binary", totalPages };
+  } catch {
+    return { mode: "binary", totalPages: 0 };
+  }
+}
+
+function readFileAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || "");
+      const commaIndex = result.indexOf(",");
+      if (commaIndex === -1) {
+        reject(new Error("PDFファイルの読み込みに失敗しました。"));
+        return;
+      }
+      resolve(result.slice(commaIndex + 1));
+    };
+    reader.onerror = () => reject(new Error("PDFファイルの読み取り中にエラーが発生しました。"));
+    reader.readAsDataURL(file);
+  });
+}
+
+function extractCompletedJsonObjects(bufferText) {
+  const results = [];
+  let inString = false;
+  let escaped = false;
+  let depth = 0;
+  let objStart = -1;
+
+  for (let i = 0; i < bufferText.length; i += 1) {
+    const ch = bufferText[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+
+    if (ch === "{") {
+      if (depth === 0) objStart = i;
+      depth += 1;
+    } else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0 && objStart !== -1) {
+        const slice = bufferText.slice(objStart, i + 1);
+        try {
+          const parsed = JSON.parse(slice);
+          if (parsed && typeof parsed === "object" && parsed.question && parsed.answer) {
+            results.push({
+              checked: true,
+              question: String(parsed.question).trim(),
+              answer: String(parsed.answer).trim(),
+              explanation: String(parsed.explanation || "").trim()
+            });
+          }
+        } catch {
+          // Wait for complete object
+        }
+        objStart = -1;
+      }
+    }
+  }
+  return results;
+}
+
 function updatePdfGenerateButtonState() {
   const btn = $("generateFromPdfBtn");
   const label = $("generateFromPdfBtnLabel");
@@ -944,7 +1125,7 @@ function updatePdfGenerateButtonState() {
   if (pdfGenerating) {
     btn.disabled = true;
     btn.classList.add("is-loading");
-    label.textContent = "PDFを解析して問題を生成中...";
+    label.textContent = "高速生成中...";
     return;
   }
 
@@ -969,7 +1150,7 @@ function setSelectedPdfFile(file) {
     return;
   }
   if (file.size > MAX_PDF_BYTES) {
-    msg("pdfGenerateStatus", `ファイルサイズが大きすぎます（${formatBytes(file.size)}）。18MB以下のPDFを選択してください。`);
+    msg("pdfGenerateStatus", `ファイルサイズが大きすぎます（${formatBytes(file.size)}）。25MB以下のPDFを選択してください。`);
     return;
   }
 
@@ -1028,110 +1209,142 @@ document.querySelectorAll("[data-prompt-preset]").forEach((button) => {
   });
 });
 
-function readFileAsBase64(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = String(reader.result || "");
-      const commaIndex = result.indexOf(",");
-      if (commaIndex === -1) {
-        reject(new Error("PDFファイルの読み込みに失敗しました。"));
-        return;
-      }
-      resolve(result.slice(commaIndex + 1));
-    };
-    reader.onerror = () => reject(new Error("PDFファイルの読み取り中にエラーが発生しました。"));
-    reader.readAsDataURL(file);
-  });
-}
-
-async function requestGeminiPdfQuestions({ apiKey, model, base64Pdf, category, count, difficulty, userPrompt }) {
+async function streamGeminiPdfQuestions({
+  apiKey,
+  model,
+  extracted,
+  file,
+  category,
+  count,
+  difficulty,
+  userPrompt,
+  onProgress
+}) {
   const difficultyGuide = {
-    basic: "基礎レベル：重要な基本用語・定義・基本概念を確実に定着させる素直な問題",
-    standard: "標準レベル：重要語句の定義と仕組みの理解をバランスよく問う問題",
-    advanced: "応用・試験対策レベル：単なる丸暗記ではなく理解や比較・条件を問う実践的な問題"
+    basic: "基礎レベル（基本用語・定義の定着）",
+    standard: "標準レベル（重要語句と要点のバランス）",
+    advanced: "応用・試験対策レベル（理解や比較を問う実践問題）"
   }[difficulty] || "標準レベル";
 
   const instruction = [
     "あなたは一問一答学習アプリ「StudyQ」の問題作成エキスパートです。",
-    "添付されたPDF資料の内容を正確に読み取り、以下の条件とユーザーのプロンプトに従って高品質な一問一答問題を作成してください。",
+    "以下の資料内容から、条件とプロンプトに従って一問一答問題をJSON配列で作成してください。",
     "",
-    "【作成条件】",
-    `- 生成問題数：${count}問`,
-    `- 対象カテゴリ名（参考）：${category || "指定なし"}`,
-    `- 難易度・出題方針：${difficultyGuide}`,
-    `- ユーザーからの指定プロンプト：${userPrompt || "資料の重要なポイントから一問一答を作成してください。"}`,
+    `・問題数: ${count}問`,
+    `・対象カテゴリ: ${category || "指定なし"}`,
+    `・難易度: ${difficultyGuide}`,
+    `・指示プロンプト: ${userPrompt || "資料の重要ポイントから一問一答を作成してください。"}`,
     "",
-    "【厳守ルール】",
-    "- 必ず添付されたPDF資料の内容に基づいて作成し、資料に書かれていない事実を捏造しないこと。",
-    "- question（問題文）は1つの明確な答えに定まるよう具体的に記述すること（「〜とは何か？」「〜を何と呼ぶか？」など）。",
-    "- answer（正解）は一問一答でキーボード入力して正誤判定しやすい簡潔な語句・短文にすること（余計な句点や長文説明は入れない）。",
-    "- explanation（解説）はPDFの内容を踏まえて、なぜその答えになるのか・補足知識を2〜3文でわかりやすくまとめること。",
-    "- 同じ内容の重複問題は避け、資料の重要箇所からバランスよく出題すること。"
+    "厳守ルール:",
+    "- 資料に書かれている事実のみから出題し、捏造しないこと。",
+    "- question: 1つの明確な答えに定まる具体的な問題文。",
+    "- answer: 一問一答で入力回答しやすい簡潔な語句・短文（句点や長文説明は入れない）。",
+    "- explanation: 資料に基づく1〜2文の簡潔でわかりやすい解説。"
   ].join("\n");
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-goog-api-key": apiKey
-    },
-    body: JSON.stringify({
-      contents: [
-        {
-          parts: [
-            {
-              inlineData: {
-                mimeType: "application/pdf",
-                data: base64Pdf
-              }
-            },
-            { text: instruction }
-          ]
-        }
-      ],
-      generationConfig: {
-        maxOutputTokens: 8192,
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: "ARRAY",
-          description: "PDF資料から生成された一問一答問題のリスト",
-          items: {
-            type: "OBJECT",
-            properties: {
-              question: { type: "STRING", description: "一問一答の問題文" },
-              answer: { type: "STRING", description: "簡潔な正解" },
-              explanation: { type: "STRING", description: "学習者向けのわかりやすい解説" }
-            },
-            required: ["question", "answer", "explanation"]
-          }
+  const parts = [];
+  if (extracted.mode === "text") {
+    parts.push({
+      text: `${instruction}\n\n--- 資料テキスト ---\n${extracted.text}`
+    });
+  } else {
+    const base64Pdf = await readFileAsBase64(file);
+    parts.push({
+      inlineData: {
+        mimeType: "application/pdf",
+        data: base64Pdf
+      }
+    });
+    parts.push({ text: instruction });
+  }
+
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
+  const response = await fetchGeminiWithFastConfig(endpoint, apiKey, {
+    contents: [{ parts }],
+    generationConfig: {
+      maxOutputTokens: 4096,
+      responseMimeType: "application/json",
+      responseSchema: {
+        type: "ARRAY",
+        items: {
+          type: "OBJECT",
+          properties: {
+            question: { type: "STRING" },
+            answer: { type: "STRING" },
+            explanation: { type: "STRING" }
+          },
+          required: ["question", "answer", "explanation"]
         }
       }
-    })
+    }
   });
 
-  const data = await response.json().catch(() => ({}));
   if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
     throw handleGeminiHttpError(response, data);
   }
 
-  const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!rawText) {
+  if (!response.body) {
+    throw new Error("ストリーミング応答を取得できませんでした。");
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let sseBuffer = "";
+  let accumulatedJsonText = "";
+  let lastNotifiedCount = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+
+    sseBuffer += decoder.decode(value, { stream: true });
+    const lines = sseBuffer.split("\n");
+    sseBuffer = lines.pop() || "";
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line.startsWith("data:")) continue;
+      const payloadStr = line.slice(5).trim();
+      if (!payloadStr || payloadStr === "[DONE]") continue;
+
+      try {
+        const chunkObj = JSON.parse(payloadStr);
+        const textPart = chunkObj?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+        if (textPart) {
+          accumulatedJsonText += textPart;
+          const partialDrafts = extractCompletedJsonObjects(accumulatedJsonText);
+          if (partialDrafts.length > lastNotifiedCount) {
+            lastNotifiedCount = partialDrafts.length;
+            onProgress?.(partialDrafts);
+          }
+        }
+      } catch {
+        // Ignore partial SSE JSON lines
+      }
+    }
+  }
+
+  let finalDrafts = [];
+  try {
+    const parsed = JSON.parse(accumulatedJsonText);
+    if (Array.isArray(parsed)) {
+      finalDrafts = parsed.map((item) => ({
+        checked: true,
+        question: String(item.question || "").trim(),
+        answer: String(item.answer || "").trim(),
+        explanation: String(item.explanation || "").trim()
+      })).filter((item) => item.question && item.answer);
+    }
+  } catch {
+    finalDrafts = extractCompletedJsonObjects(accumulatedJsonText);
+  }
+
+  if (!finalDrafts.length) {
     throw new Error("PDFから問題文を生成できませんでした。資料の内容やプロンプトを見直して再試行してください。");
   }
 
-  const parsed = JSON.parse(rawText);
-  if (!Array.isArray(parsed) || !parsed.length) {
-    throw new Error("有効な問題リストが生成されませんでした。");
-  }
-
-  return parsed.map((item) => ({
-    checked: true,
-    question: String(item.question || "").trim(),
-    answer: String(item.answer || "").trim(),
-    explanation: String(item.explanation || "").trim()
-  })).filter((item) => item.question && item.answer);
+  return finalDrafts;
 }
 
 function updatePdfSelectedSummary() {
@@ -1146,7 +1359,54 @@ function updatePdfSelectedSummary() {
   }
 }
 
-function renderPdfGeneratedList() {
+function appendSingleDraftCard(container, item, index) {
+  const card = document.createElement("div");
+  card.className = `pdf-gen-card ${item.checked ? "" : "is-unchecked"}`;
+  card.dataset.draftIndex = String(index);
+  card.innerHTML = `
+    <div class="pdf-gen-card-top">
+      <label class="pdf-check-label">
+        <input type="checkbox" data-draft-check="${index}" ${item.checked ? "checked" : ""}>
+        <span>問題 ${String(index + 1).padStart(2, "0")} を登録対象に含める</span>
+      </label>
+      <button type="button" class="danger pdf-remove-draft" data-draft-remove="${index}">除外</button>
+    </div>
+    <div class="pdf-gen-fields">
+      <label>問題文</label>
+      <textarea data-draft-field="question" data-draft-idx="${index}">${escapeHtml(item.question)}</textarea>
+      <label>正解</label>
+      <input type="text" data-draft-field="answer" data-draft-idx="${index}" value="${escapeHtml(item.answer)}">
+      <label>解説</label>
+      <textarea data-draft-field="explanation" data-draft-idx="${index}">${escapeHtml(item.explanation)}</textarea>
+    </div>
+  `;
+
+  const checkbox = card.querySelector("[data-draft-check]");
+  checkbox.addEventListener("change", () => {
+    if (!pdfGeneratedDrafts[index]) return;
+    pdfGeneratedDrafts[index].checked = checkbox.checked;
+    card.classList.toggle("is-unchecked", !checkbox.checked);
+    updatePdfSelectedSummary();
+  });
+
+  card.querySelectorAll("[data-draft-field]").forEach((input) => {
+    input.addEventListener("input", () => {
+      const field = input.dataset.draftField;
+      if (!pdfGeneratedDrafts[index] || !field) return;
+      pdfGeneratedDrafts[index][field] = input.value;
+      updatePdfSelectedSummary();
+    });
+  });
+
+  card.querySelector("[data-draft-remove]").addEventListener("click", () => {
+    pdfGeneratedDrafts.splice(index, 1);
+    renderPdfGeneratedList();
+  });
+
+  container.appendChild(card);
+}
+
+function renderPdfGeneratedList({ incremental = false } = {}) {
   const section = $("pdfPreviewSection");
   const container = $("pdfGeneratedList");
   if (!section || !container) return;
@@ -1159,54 +1419,18 @@ function renderPdfGeneratedList() {
   }
 
   section.classList.remove("hidden");
-  container.innerHTML = pdfGeneratedDrafts.map((item, index) => `
-    <div class="pdf-gen-card ${item.checked ? "" : "is-unchecked"}" data-draft-index="${index}">
-      <div class="pdf-gen-card-top">
-        <label class="pdf-check-label">
-          <input type="checkbox" data-draft-check="${index}" ${item.checked ? "checked" : ""}>
-          <span>問題 ${String(index + 1).padStart(2, "0")} を登録対象に含める</span>
-        </label>
-        <button type="button" class="danger pdf-remove-draft" data-draft-remove="${index}">除外</button>
-      </div>
-      <div class="pdf-gen-fields">
-        <label>問題文</label>
-        <textarea data-draft-field="question" data-draft-idx="${index}">${escapeHtml(item.question)}</textarea>
-        <label>正解</label>
-        <input type="text" data-draft-field="answer" data-draft-idx="${index}" value="${escapeHtml(item.answer)}">
-        <label>解説</label>
-        <textarea data-draft-field="explanation" data-draft-idx="${index}">${escapeHtml(item.explanation)}</textarea>
-      </div>
-    </div>
-  `).join("");
 
-  container.querySelectorAll("[data-draft-check]").forEach((checkbox) => {
-    checkbox.addEventListener("change", () => {
-      const idx = Number(checkbox.dataset.draftCheck);
-      if (!pdfGeneratedDrafts[idx]) return;
-      pdfGeneratedDrafts[idx].checked = checkbox.checked;
-      const card = container.querySelector(`[data-draft-index="${idx}"]`);
-      card?.classList.toggle("is-unchecked", !checkbox.checked);
-      updatePdfSelectedSummary();
+  if (incremental) {
+    const existingCount = container.children.length;
+    for (let i = existingCount; i < pdfGeneratedDrafts.length; i += 1) {
+      appendSingleDraftCard(container, pdfGeneratedDrafts[i], i);
+    }
+  } else {
+    container.replaceChildren();
+    pdfGeneratedDrafts.forEach((item, index) => {
+      appendSingleDraftCard(container, item, index);
     });
-  });
-
-  container.querySelectorAll("[data-draft-field]").forEach((input) => {
-    input.addEventListener("input", () => {
-      const idx = Number(input.dataset.draftIdx);
-      const field = input.dataset.draftField;
-      if (!pdfGeneratedDrafts[idx] || !field) return;
-      pdfGeneratedDrafts[idx][field] = input.value;
-      updatePdfSelectedSummary();
-    });
-  });
-
-  container.querySelectorAll("[data-draft-remove]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const idx = Number(button.dataset.draftRemove);
-      pdfGeneratedDrafts.splice(idx, 1);
-      renderPdfGeneratedList();
-    });
-  });
+  }
 
   updatePdfSelectedSummary();
 }
@@ -1242,28 +1466,52 @@ $("generateFromPdfBtn")?.addEventListener("click", async () => {
   const category = getCategoryDraft("pdf");
   const count = Number($("pdfQuestionCount").value) || 8;
   const difficulty = $("pdfDifficultySelect").value || "standard";
+  const pageRange = $("pdfPageRangeInput")?.value || "";
   const userPrompt = $("pdfPromptInput").value.trim();
 
   pdfGenerating = true;
-  msg("pdfGenerateStatus", "PDFを読み込み、AIで問題を作成しています（数秒〜十数秒かかります）...");
+  pdfGeneratedDrafts = [];
+  renderPdfGeneratedList();
   updatePdfGenerateButtonState();
 
+  const startedAt = performance.now();
+  msg("pdfGenerateStatus", "PDFからテキストを高速抽出しています...");
+
   try {
-    const base64Pdf = await readFileAsBase64(selectedPdfFile);
-    const drafts = await requestGeminiPdfQuestions({
+    const extracted = await extractPdfContentFast(selectedPdfFile, pageRange);
+    const extractSec = ((performance.now() - startedAt) / 1000).toFixed(2);
+
+    if (extracted.mode === "text") {
+      msg("pdfGenerateStatus", `テキスト抽出完了（${extracted.extractedPages}/${extracted.totalPages}ページ・${extractSec}秒）→ AI生成中...`);
+    } else {
+      msg("pdfGenerateStatus", "スキャンPDFとして直接解析中（少しお待ちください）...");
+    }
+
+    let scrolledToPreview = false;
+    const finalDrafts = await streamGeminiPdfQuestions({
       apiKey,
       model,
-      base64Pdf,
+      extracted,
+      file: selectedPdfFile,
       category,
       count,
       difficulty,
-      userPrompt
+      userPrompt,
+      onProgress: (partialList) => {
+        pdfGeneratedDrafts = partialList;
+        renderPdfGeneratedList({ incremental: true });
+        msg("pdfGenerateStatus", `高速生成中...（現在 ${partialList.length} / ${count}問 完了）`);
+        if (!scrolledToPreview && partialList.length === 1) {
+          scrolledToPreview = true;
+          $("pdfPreviewSection")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+      }
     });
 
-    pdfGeneratedDrafts = drafts;
+    pdfGeneratedDrafts = finalDrafts;
     renderPdfGeneratedList();
-    msg("pdfGenerateStatus", `${drafts.length}問の問題案を生成しました！下のプレビューで内容を確認・編集してください。`);
-    $("pdfPreviewSection")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    const totalSec = ((performance.now() - startedAt) / 1000).toFixed(1);
+    msg("pdfGenerateStatus", `${finalDrafts.length}問の生成が完了しました（所要時間：${totalSec}秒）！内容を確認して登録してください。`);
   } catch (error) {
     msg("pdfGenerateStatus", error.message || "PDFからの問題生成中にエラーが発生しました。");
   } finally {

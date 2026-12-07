@@ -169,9 +169,10 @@ details[open] > summary .card-chevron { transform: rotate(180deg); }
 .pdf-file-badge { flex: 0 0 auto; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 11px; background: #fff0f0; color: #c81e32; font-size: .76rem; font-weight: 900; letter-spacing: .05em; }
 .pdf-file-text { display: flex; flex-direction: column; min-width: 0; }
 .pdf-file-text strong { font-size: .94rem; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 440px; }
-.pdf-options-grid { display: grid; grid-template-columns: 1fr 1.5fr; gap: 12px; }
-.pdf-options-grid label { margin-top: 6px; }
-.pdf-options-grid select { margin-bottom: 8px; }
+.pdf-options-grid-3 { display: grid; grid-template-columns: 0.9fr 1.1fr 1.3fr; gap: 12px; }
+.pdf-options-grid-3 label { margin-top: 6px; }
+.pdf-options-grid-3 select,
+.pdf-options-grid-3 input { margin-bottom: 8px; }
 .prompt-presets { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 8px; }
 .preset-chip { padding: 6px 11px; border-radius: 99px; background: #eef2ff; color: #3154c9; font-size: .78rem; font-weight: 700; box-shadow: none; }
 .preset-chip:hover:not(:disabled) { background: #dfe8ff; color: var(--blue-dark); box-shadow: none; }
@@ -184,7 +185,11 @@ details[open] > summary .card-chevron { transform: rotate(180deg); }
 .pdf-preview-controls { display: flex; gap: 8px; }
 .pdf-preview-controls button { padding: 8px 12px; font-size: .8rem; }
 .pdf-generated-list { display: grid; gap: 12px; }
-.pdf-gen-card { padding: 16px 18px; border-radius: 15px; background: #ffffff; border: 1.5px solid #d5e0fa; transition: opacity .18s, border-color .18s; }
+.pdf-gen-card { padding: 16px 18px; border-radius: 15px; background: #ffffff; border: 1.5px solid #d5e0fa; transition: opacity .18s, border-color .18s; animation: cardSlideIn .22s ease-out; }
+@keyframes cardSlideIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
 .pdf-gen-card.is-unchecked { opacity: .55; border-color: var(--line); background: #fafbfe; }
 .pdf-gen-card-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
 .pdf-check-label { display: inline-flex; align-items: center; gap: 9px; margin: 0; cursor: pointer; font-size: .88rem; color: var(--ink); }
@@ -230,7 +235,7 @@ details[open] > summary .card-chevron { transform: rotate(180deg); }
   .card-number { flex-basis: 32px; width: 32px; height: 32px; border-radius: 9px; }
   .learning-question { font-size: .93rem; }
   .learning-card-body, .admin-question-body { padding: 0 14px 16px 55px; }
-  .ai-config-grid, .pdf-options-grid { grid-template-columns: 1fr; gap: 0; }
+  .ai-config-grid, .pdf-options-grid-3 { grid-template-columns: 1fr; gap: 0; }
   .ai-assist-actions { width: 100%; justify-content: flex-end; }
   .pdf-file-text strong { max-width: 220px; }
   .pdf-register-bar { flex-direction: column; align-items: stretch; }

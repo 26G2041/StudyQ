@@ -36,6 +36,8 @@ let activeMode = "quiz";
 let questionsListenerStarted = false;
 let profileListenerStarted = false;
 let editingQuestionId = null;
+let bulkEditOpen = false;
+let bulkSmartSuggestion = null;
 
 const categoryStates = {
   add: {
@@ -168,8 +170,8 @@ function updateRoleUI() {
   msg(
     "manageListSubtext",
     isAdmin
-      ? "すべての問題の作成者確認・編集・削除ができます。"
-      : "あなたが作成した問題をカテゴリとナンバー（#1, #2...）で絞り込み、編集・削除できます。"
+      ? "すべての問題の作成者確認・個別編集・カテゴリ単位の一括変更や削除ができます。"
+      : "あなたが作成した問題をカテゴリとナンバー（#1, #2...）で絞り込み、個別編集やカテゴリ単位の一括変更・削除ができます。"
   );
 
   const ownerFilterWrap = $("adminOwnerFilterWrap");
@@ -469,6 +471,7 @@ onAuthStateChanged(auth, async (user) => {
     $("userLabel").textContent = "ログインしていません";
     isAdmin = false;
     editingQuestionId = null;
+    bulkEditOpen = false;
     $("adminManageNav").classList.add("hidden");
     $("logoutBtn").classList.add("hidden");
     questions = {};
@@ -816,6 +819,7 @@ function openQuestionInEditor(questionId) {
   if (!canManageQuestion(target)) return;
   const meta = parseQuestionMeta(target);
   editingQuestionId = questionId;
+  bulkEditOpen = false;
   showTab("adminManage");
   if ($("adminOwnerFilter")) {
     $("adminOwnerFilter").value = "all";
@@ -2351,6 +2355,306 @@ function getManageableBaseQuestions() {
   return all;
 }
 
+function getAdminFilteredQuestions() {
+  const selectedCategory = $("adminCategorySelect")?.value || "all";
+  const selectedNumber = $("adminNumberSelect")?.value || "all";
+
+  return getManageableBaseQuestions()
+    .filter((item) => matchesCategoryAndNumber(item, selectedCategory, selectedNumber))
+    .sort((a, b) => {
+      const catCmp = a._meta.category.localeCompare(b._meta.category, "ja");
+      if (catCmp !== 0) return catCmp;
+      const na = a._meta.number ?? Number.MAX_SAFE_INTEGER;
+      const nb = b._meta.number ?? Number.MAX_SAFE_INTEGER;
+      return na - nb;
+    });
+}
+
+// --- Bulk Category & Numbering Rename/Update ---
+function detectTrailingNumberSuggestion(categoryName) {
+  const raw = String(categoryName || "").trim();
+  if (!raw) return null;
+
+  // Normalize full-width digits to half-width for matching trailing numbers (e.g. "カテゴリ名１" or "カテゴリ名 12")
+  const halfWidth = raw.replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+  const match = halfWidth.match(/^(.+?)[\s_-]*#?(\d+)$/);
+  if (!match) return null;
+
+  const baseName = match[1].trim();
+  const numVal = Number(match[2]);
+  if (!baseName || !Number.isInteger(numVal) || numVal <= 0) return null;
+
+  return {
+    suggestedCategory: baseName,
+    suggestedNumber: numVal
+  };
+}
+
+function syncBulkNumberInputVisibility() {
+  const mode = $("bulkNumberModeSelect")?.value || "keep";
+  const grid = $("bulkEditGrid");
+  const numWrap = $("bulkNumberInputWrap");
+  const showNumInput = mode === "set";
+
+  numWrap?.classList.toggle("hidden", !showNumInput);
+  grid?.classList.toggle("is-single-num", !showNumInput);
+}
+
+function updateBulkEditPreview() {
+  const panel = $("bulkEditPanel");
+  const previewBox = $("bulkEditPreview");
+  const applyBtn = $("applyBulkEditBtn");
+  if (!panel || !previewBox || !applyBtn) return;
+
+  const selectedCategory = $("adminCategorySelect")?.value || "all";
+  const selectedNumber = $("adminNumberSelect")?.value || "all";
+  const targetList = getAdminFilteredQuestions().filter((item) => canManageQuestion(item));
+
+  if (!bulkEditOpen || selectedCategory === "all" || !targetList.length) {
+    panel.classList.add("hidden");
+    return;
+  }
+
+  panel.classList.remove("hidden");
+  msg("bulkEditTargetBadge", `対象：${targetList.length}問`);
+
+  const rawNewCat = ($("bulkNewCategoryInput")?.value || "").trim();
+  const mode = $("bulkNumberModeSelect")?.value || "keep";
+  const numVal = Number($("bulkNumberInput")?.value);
+
+  let effectiveCat = rawNewCat.replace(/\s*#\d+$/, "").trim();
+  const matchedExisting = getSortedBaseCategories().find(
+    (cat) => normalize(cat) === normalize(effectiveCat)
+  );
+  if (matchedExisting) effectiveCat = matchedExisting;
+
+  const beforeLabel = selectedNumber === "all"
+    ? `${selectedCategory}（全ナンバー）`
+    : selectedNumber === "none"
+      ? `${selectedCategory}（ナンバーなし）`
+      : `${selectedCategory} #${selectedNumber}`;
+
+  const afterCatDisplay = effectiveCat || "未分類";
+  let afterNumDisplay = "";
+  let validNumber = true;
+
+  if (mode === "keep") {
+    afterNumDisplay = "（現在のナンバーを維持）";
+  } else if (mode === "clear") {
+    afterNumDisplay = "（ナンバーなし）";
+  } else if (mode === "set") {
+    if (Number.isInteger(numVal) && numVal > 0) {
+      afterNumDisplay = ` #${numVal}`;
+    } else {
+      afterNumDisplay = "（1以上の整数を入力）";
+      validNumber = false;
+    }
+  }
+
+  previewBox.innerHTML = `
+    <span>変更前：<b>${escapeHtml(beforeLabel)}</b></span>
+    <span class="bulk-preview-arrow">→</span>
+    <span>変更後：<b>${escapeHtml(afterCatDisplay)}${escapeHtml(afterNumDisplay)}</b>（${targetList.length}問）</span>
+  `;
+
+  applyBtn.disabled = !validNumber;
+  applyBtn.textContent = `対象 ${targetList.length}問を一括変更する`;
+}
+
+function openBulkEditPanel() {
+  const selectedCategory = $("adminCategorySelect")?.value || "all";
+  const selectedNumber = $("adminNumberSelect")?.value || "all";
+  const targetList = getAdminFilteredQuestions().filter((item) => canManageQuestion(item));
+
+  if (selectedCategory === "all" || !targetList.length) return;
+
+  editingQuestionId = null;
+  bulkEditOpen = true;
+  msg("adminManageMessage", "");
+
+  const catInput = $("bulkNewCategoryInput");
+  const modeSelect = $("bulkNumberModeSelect");
+  const numInput = $("bulkNumberInput");
+
+  if (catInput) catInput.value = selectedCategory;
+  if (modeSelect) modeSelect.value = "keep";
+  if (numInput) {
+    numInput.value = selectedNumber !== "all" && selectedNumber !== "none" ? selectedNumber : "1";
+  }
+
+  bulkSmartSuggestion = detectTrailingNumberSuggestion(selectedCategory);
+  const banner = $("bulkSmartSuggestBanner");
+  if (banner) {
+    if (bulkSmartSuggestion) {
+      msg(
+        "bulkSmartSuggestText",
+        `💡 カテゴリ名末尾の数字を検出：「${selectedCategory}」→ カテゴリ「${bulkSmartSuggestion.suggestedCategory}」＋ ナンバー「#${bulkSmartSuggestion.suggestedNumber}」に訂正できます`
+      );
+      banner.classList.remove("hidden");
+    } else {
+      banner.classList.add("hidden");
+    }
+  }
+
+  syncBulkNumberInputVisibility();
+  updateBulkEditPreview();
+  catInput?.focus();
+  catInput?.select();
+}
+
+function closeBulkEditPanel() {
+  bulkEditOpen = false;
+  bulkSmartSuggestion = null;
+  $("bulkEditPanel")?.classList.add("hidden");
+}
+
+$("openBulkEditBtn")?.addEventListener("click", () => {
+  if (bulkEditOpen) {
+    closeBulkEditPanel();
+  } else {
+    openBulkEditPanel();
+  }
+});
+
+$("closeBulkEditBtn")?.addEventListener("click", closeBulkEditPanel);
+$("cancelBulkEditBtn")?.addEventListener("click", closeBulkEditPanel);
+
+$("applyBulkSmartSuggestBtn")?.addEventListener("click", () => {
+  if (!bulkSmartSuggestion) return;
+  if ($("bulkNewCategoryInput")) {
+    $("bulkNewCategoryInput").value = bulkSmartSuggestion.suggestedCategory;
+  }
+  if ($("bulkNumberModeSelect")) {
+    $("bulkNumberModeSelect").value = "set";
+  }
+  if ($("bulkNumberInput")) {
+    $("bulkNumberInput").value = String(bulkSmartSuggestion.suggestedNumber);
+  }
+  syncBulkNumberInputVisibility();
+  updateBulkEditPreview();
+});
+
+$("bulkNewCategoryInput")?.addEventListener("input", () => {
+  const val = $("bulkNewCategoryInput").value;
+  const hashMatch = val.match(/^(.*?)\s*#(\d+)$/);
+  if (hashMatch && hashMatch[1].trim()) {
+    $("bulkNewCategoryInput").value = hashMatch[1].trim();
+    const numVal = Number(hashMatch[2]);
+    if (numVal > 0 && $("bulkNumberModeSelect") && $("bulkNumberInput")) {
+      $("bulkNumberModeSelect").value = "set";
+      $("bulkNumberInput").value = String(numVal);
+      syncBulkNumberInputVisibility();
+    }
+  }
+  updateBulkEditPreview();
+});
+
+$("bulkNumberModeSelect")?.addEventListener("change", () => {
+  syncBulkNumberInputVisibility();
+  updateBulkEditPreview();
+});
+
+$("bulkNumberInput")?.addEventListener("input", updateBulkEditPreview);
+
+$("applyBulkEditBtn")?.addEventListener("click", async () => {
+  if (!currentUser) return;
+  const selectedCategory = $("adminCategorySelect")?.value || "all";
+  if (selectedCategory === "all") return;
+
+  const targetList = getAdminFilteredQuestions().filter((item) => canManageQuestion(item));
+  if (!targetList.length) return;
+
+  const rawNewCat = ($("bulkNewCategoryInput")?.value || "").trim().replace(/\s*#\d+$/, "").trim();
+  const matchedExisting = getSortedBaseCategories().find(
+    (cat) => normalize(cat) === normalize(rawNewCat)
+  );
+  const newCategory = matchedExisting || rawNewCat;
+
+  const mode = $("bulkNumberModeSelect")?.value || "keep";
+  let parsedNewNumber = null;
+  if (mode === "set") {
+    parsedNewNumber = Number($("bulkNumberInput")?.value);
+    if (!Number.isInteger(parsedNewNumber) || parsedNewNumber <= 0) {
+      msg("adminManageMessage", "ナンバーは1以上の整数で入力してください。");
+      $("bulkNumberInput")?.focus();
+      return;
+    }
+  }
+
+  const hasAnyChange = targetList.some((item) => {
+    const currentCat = item._meta.category;
+    const currentNum = item._meta.number;
+    const nextNum = mode === "keep" ? currentNum : mode === "set" ? parsedNewNumber : null;
+    return currentCat !== newCategory || currentNum !== nextNum;
+  });
+
+  if (!hasAnyChange) {
+    msg("adminManageMessage", "変更前と内容が同じため、更新する項目がありません。");
+    return;
+  }
+
+  const afterCatDisplay = newCategory || "未分類";
+  const afterDesc = mode === "keep"
+    ? `カテゴリ「${afterCatDisplay}」（ナンバーは維持）`
+    : mode === "clear"
+      ? `カテゴリ「${afterCatDisplay}」（ナンバーなし）`
+      : `「${afterCatDisplay} #${parsedNewNumber}」`;
+
+  const confirmed = confirm(
+    `選択中の ${targetList.length}問をすべて ${afterDesc} に一括変更しますか？`
+  );
+  if (!confirmed) return;
+
+  const updates = {};
+  targetList.forEach((item) => {
+    const nextNum = mode === "keep"
+      ? item._meta.number
+      : mode === "set"
+        ? parsedNewNumber
+        : null;
+    updates[`questions/${item.id}/category`] = newCategory;
+    updates[`questions/${item.id}/number`] = nextNum;
+    updates[`questions/${item.id}/updatedAt`] = serverTimestamp();
+    updates[`questions/${item.id}/updatedBy`] = currentUser.uid;
+  });
+
+  const applyBtn = $("applyBulkEditBtn");
+  applyBtn.disabled = true;
+  applyBtn.textContent = "一括変更中...";
+
+  try {
+    await update(ref(db), updates);
+    closeBulkEditPanel();
+
+    if (newCategory) {
+      $("adminCategorySelect").value = newCategory;
+      populateNumberFilterSelect($("adminNumberSelect"), newCategory, {
+        includeWhenAll: true,
+        sourceList: getManageableBaseQuestions()
+      });
+      if (mode === "set" && parsedNewNumber !== null) {
+        $("adminNumberSelect").value = String(parsedNewNumber);
+      } else if (mode === "clear" && [...$("adminNumberSelect").options].some((o) => o.value === "none")) {
+        $("adminNumberSelect").value = "none";
+      }
+    } else {
+      $("adminCategorySelect").value = "all";
+      populateNumberFilterSelect($("adminNumberSelect"), "all", {
+        includeWhenAll: true,
+        sourceList: getManageableBaseQuestions()
+      });
+      $("adminNumberSelect").value = "all";
+    }
+
+    renderAdminList();
+    msg("adminManageMessage", `${targetList.length}問を ${afterDesc} に一括変更しました！`);
+  } catch {
+    applyBtn.disabled = false;
+    updateBulkEditPreview();
+    msg("adminManageMessage", "一括変更できませんでした。データベースの書き込みルールを確認してください。");
+  }
+});
+
 function renderAdminCategoryOptions() {
   const select = $("adminCategorySelect");
   if (!select) return;
@@ -2359,7 +2663,6 @@ function renderAdminCategoryOptions() {
   const statsMap = getCategoryStatsMap(manageableList);
   const categories = Object.keys(statsMap).sort((a, b) => a.localeCompare(b, "ja"));
 
-  // 編集フォーム用datalistはアプリ全体の全カテゴリを候補として提供
   const datalist = $("adminEditCategoryDatalist");
   if (datalist) {
     datalist.replaceChildren();
@@ -2404,17 +2707,8 @@ function renderAdminList() {
   const selectedCategory = $("adminCategorySelect")?.value || "all";
   const selectedNumber = $("adminNumberSelect")?.value || "all";
 
-  const manageableList = getManageableBaseQuestions().sort((a, b) => {
-    const catCmp = a._meta.category.localeCompare(b._meta.category, "ja");
-    if (catCmp !== 0) return catCmp;
-    const na = a._meta.number ?? Number.MAX_SAFE_INTEGER;
-    const nb = b._meta.number ?? Number.MAX_SAFE_INTEGER;
-    return na - nb;
-  });
-
-  const list = manageableList.filter((item) =>
-    matchesCategoryAndNumber(item, selectedCategory, selectedNumber)
-  );
+  const manageableList = getManageableBaseQuestions();
+  const list = getAdminFilteredQuestions();
 
   const filterBadge = selectedCategory === "all"
     ? (selectedNumber === "all" ? "全件" : selectedNumber === "none" ? "ナンバーなし" : `ナンバー #${selectedNumber}`)
@@ -2422,19 +2716,36 @@ function renderAdminList() {
 
   msg("adminQuestionCount", `${list.length}問を表示中（${filterBadge}）`);
 
+  const targetName = selectedNumber === "all"
+    ? selectedCategory
+    : selectedNumber === "none"
+      ? `${selectedCategory}（ナンバーなし）`
+      : `${selectedCategory} #${selectedNumber}`;
+
+  const bulkEditButton = $("openBulkEditBtn");
+  if (bulkEditButton) {
+    bulkEditButton.disabled = selectedCategory === "all" || list.length === 0;
+    bulkEditButton.textContent = selectedCategory === "all"
+      ? "カテゴリを選択すると一括変更できます"
+      : `✏ 「${targetName}」を一括変更（${list.length}問）`;
+  }
+
   const bulkDeleteButton = $("deleteCategoryBtn");
   bulkDeleteButton.disabled = selectedCategory === "all" || list.length === 0;
   if (selectedCategory === "all") {
     bulkDeleteButton.textContent = "カテゴリを選択すると一括削除できます";
   } else {
-    const targetName = selectedNumber === "all"
-      ? selectedCategory
-      : selectedNumber === "none"
-        ? `${selectedCategory}（ナンバーなし）`
-        : `${selectedCategory} #${selectedNumber}`;
     bulkDeleteButton.textContent = isAdmin
       ? `「${targetName}」の問題をすべて削除（${list.length}問）`
       : `「${targetName}」の自分の問題をすべて削除（${list.length}問）`;
+  }
+
+  if (bulkEditOpen) {
+    if (selectedCategory === "all" || !list.length) {
+      closeBulkEditPanel();
+    } else {
+      updateBulkEditPreview();
+    }
   }
 
   const container = $("questionList");
@@ -2525,7 +2836,6 @@ function renderAdminList() {
     `;
   }).join("");
 
-  // 編集開始ボタン
   container.querySelectorAll("[data-edit]").forEach((button) => {
     button.addEventListener("click", () => {
       const target = questions[button.dataset.edit];
@@ -2533,6 +2843,7 @@ function renderAdminList() {
         msg("adminManageMessage", "この問題を編集する権限がありません。");
         return;
       }
+      closeBulkEditPanel();
       editingQuestionId = button.dataset.edit;
       msg("adminManageMessage", "");
       renderAdminList();
@@ -2540,7 +2851,6 @@ function renderAdminList() {
     });
   });
 
-  // 編集キャンセルボタン
   container.querySelectorAll("[data-cancel-edit]").forEach((button) => {
     button.addEventListener("click", () => {
       editingQuestionId = null;
@@ -2549,7 +2859,6 @@ function renderAdminList() {
     });
   });
 
-  // 編集保存ボタン
   container.querySelectorAll("[data-save-edit]").forEach((button) => {
     button.addEventListener("click", async () => {
       const questionId = button.dataset.saveEdit;
@@ -2619,7 +2928,6 @@ function renderAdminList() {
     });
   });
 
-  // 個別削除ボタン
   container.querySelectorAll("[data-delete]").forEach((button) => {
     button.addEventListener("click", async () => {
       const question = questions[button.dataset.delete];
@@ -2647,12 +2955,14 @@ function renderAdminList() {
 $("adminOwnerFilter")?.addEventListener("change", () => {
   msg("adminManageMessage", "");
   editingQuestionId = null;
+  closeBulkEditPanel();
   renderAdminCategoryOptions();
 });
 
 $("adminCategorySelect").addEventListener("change", () => {
   msg("adminManageMessage", "");
   editingQuestionId = null;
+  closeBulkEditPanel();
   populateNumberFilterSelect($("adminNumberSelect"), $("adminCategorySelect").value, {
     includeWhenAll: true,
     sourceList: getManageableBaseQuestions()
@@ -2663,6 +2973,9 @@ $("adminCategorySelect").addEventListener("change", () => {
 $("adminNumberSelect").addEventListener("change", () => {
   msg("adminManageMessage", "");
   editingQuestionId = null;
+  if (bulkEditOpen) {
+    updateBulkEditPreview();
+  }
   renderAdminList();
 });
 
@@ -2672,9 +2985,7 @@ $("deleteCategoryBtn").addEventListener("click", async () => {
   const selectedNumber = $("adminNumberSelect").value || "all";
   if (category === "all") return;
 
-  const matched = getManageableBaseQuestions().filter((item) =>
-    matchesCategoryAndNumber(item, category, selectedNumber) && canManageQuestion(item)
-  );
+  const matched = getAdminFilteredQuestions().filter((item) => canManageQuestion(item));
   if (!matched.length) return;
 
   const targetName = selectedNumber === "all"
@@ -2697,6 +3008,7 @@ $("deleteCategoryBtn").addEventListener("click", async () => {
   button.disabled = true;
   try {
     editingQuestionId = null;
+    closeBulkEditPanel();
     await update(ref(db), updates);
     msg("adminManageMessage", `${targetName}の${matched.length}問を削除しました。`);
   } catch {

@@ -120,11 +120,16 @@
       margin: 0;
     }
     .admin-question-actions,
-    .learning-card-actions {
+    .learning-card-actions,
+    .admin-manage-actions {
       display: flex;
       flex-wrap: wrap;
       gap: 8px;
       justify-content: flex-end;
+      align-items: center;
+    }
+    .admin-question-actions,
+    .learning-card-actions {
       margin-top: 8px;
     }
     .learning-meta-row {
@@ -133,6 +138,96 @@
       align-items: center;
       gap: 6px;
       margin-top: 4px;
+    }
+
+    /* カテゴリ・ナンバリング一括変更パネル */
+    .bulk-edit-panel {
+      margin: 12px 0 16px;
+      padding: 16px 18px;
+      border-radius: 12px;
+      background: #f7faf8;
+      border: 1.5px solid #234d3e;
+      box-shadow: 0 6px 18px rgba(35, 77, 62, 0.08);
+    }
+    .bulk-edit-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 8px;
+    }
+    .bulk-edit-title {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 1rem;
+      font-weight: 800;
+      color: #1c3d31;
+      margin: 0;
+    }
+    .bulk-smart-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 10px 12px;
+      margin-bottom: 12px;
+      border-radius: 8px;
+      background: #fffbeb;
+      border: 1px solid #f3d27a;
+      font-size: 0.84rem;
+      color: #63480c;
+    }
+    .bulk-edit-grid {
+      display: grid;
+      grid-template-columns: 1.2fr 1fr 140px;
+      gap: 12px;
+      align-items: end;
+      margin-top: 10px;
+    }
+    .bulk-edit-grid.is-single-num {
+      grid-template-columns: 1.2fr 1fr;
+    }
+    @media (max-width: 720px) {
+      .bulk-edit-grid,
+      .bulk-edit-grid.is-single-num {
+        grid-template-columns: 1fr;
+      }
+    }
+    .bulk-edit-grid label {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 0.84rem;
+      font-weight: 700;
+      margin: 0;
+    }
+    .bulk-preview-box {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: #ffffff;
+      border: 1px dashed #b9cfc5;
+      font-size: 0.86rem;
+      color: #243b32;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .bulk-preview-arrow {
+      font-weight: 800;
+      color: #234d3e;
+    }
+    .bulk-edit-footer {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
     }
   </style>
   <script type="module" src="./app.js"></script>
@@ -593,8 +688,54 @@
       </div>
       <div class="admin-manage-summary">
         <span id="adminQuestionCount" class="muted" aria-live="polite">0問</span>
-        <button id="deleteCategoryBtn" class="danger" type="button" disabled>このカテゴリの問題をすべて削除</button>
+        <div class="admin-manage-actions">
+          <button id="openBulkEditBtn" class="secondary" type="button" disabled>カテゴリを選択すると一括変更できます</button>
+          <button id="deleteCategoryBtn" class="danger" type="button" disabled>カテゴリを選択すると一括削除できます</button>
+        </div>
       </div>
+
+      <div id="bulkEditPanel" class="bulk-edit-panel hidden" aria-label="カテゴリ名・ナンバリング一括変更">
+        <div class="bulk-edit-header">
+          <h3 class="bulk-edit-title">
+            <span>✏ カテゴリ名・ナンバリングを一括変更</span>
+            <span id="bulkEditTargetBadge" class="pill">対象：0問</span>
+          </h3>
+          <button id="closeBulkEditBtn" type="button" class="ghost small-btn">✕ 閉じる</button>
+        </div>
+        <p class="admin-edit-hint">※ 「カテゴリ名1」のようにカテゴリ名に含まれてしまった数字を分離したり、カテゴリ名・ナンバーをまとめて訂正できます。</p>
+
+        <div id="bulkSmartSuggestBanner" class="bulk-smart-banner hidden">
+          <span id="bulkSmartSuggestText"></span>
+          <button id="applyBulkSmartSuggestBtn" type="button" class="secondary small-btn">この内容を入力欄にセット</button>
+        </div>
+
+        <div id="bulkEditGrid" class="bulk-edit-grid is-single-num">
+          <label>新しいカテゴリ名（空欄で未分類）
+            <input type="text" id="bulkNewCategoryInput" list="adminEditCategoryDatalist" placeholder="例：英単語" autocomplete="off">
+          </label>
+          <label>ナンバリングの変更方法
+            <select id="bulkNumberModeSelect">
+              <option value="keep">現在のナンバリングを維持する</option>
+              <option value="set">指定したナンバーに一括設定する</option>
+              <option value="clear">ナンバーをすべて解除する（ナンバーなし）</option>
+            </select>
+          </label>
+          <label id="bulkNumberInputWrap" class="hidden">設定するナンバー
+            <div class="hash-input-wrap">
+              <span class="hash-prefix" aria-hidden="true">#</span>
+              <input type="number" id="bulkNumberInput" min="1" step="1" value="1" aria-label="一括設定するナンバー">
+            </div>
+          </label>
+        </div>
+
+        <div id="bulkEditPreview" class="bulk-preview-box" aria-live="polite"></div>
+
+        <div class="bulk-edit-footer">
+          <button id="cancelBulkEditBtn" type="button" class="secondary">キャンセル</button>
+          <button id="applyBulkEditBtn" type="button" class="primary-action">一括変更を適用</button>
+        </div>
+      </div>
+
       <p id="adminManageMessage" class="muted" role="status"></p>
       <div id="questionList" class="admin-question-list"></div>
     </section>

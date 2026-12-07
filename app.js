@@ -67,13 +67,11 @@ function escapeHtml(value) {
 }
 
 function showTab(tab) {
-  if (tab === "adminPanel" && !isAdmin) return;
-  const target = $(tab);
-  if (!target) return;
+  if (tab.startsWith("admin") && !isAdmin) return;
   document.querySelectorAll(".tab").forEach((section) => section.classList.add("hidden"));
-  target.classList.remove("hidden");
+  $(tab).classList.remove("hidden");
   document.querySelectorAll("[data-tab]").forEach((button) => {
-    button.classList.toggle("active", button.dataset.tab === tab);
+    button.classList.toggle("active", button.dataset.tab === tab || (tab === "adminAdd" && button.dataset.tab === "adminManage"));
   });
 }
 
@@ -83,20 +81,15 @@ document.querySelectorAll("[data-tab]").forEach((button) => {
 document.querySelectorAll("[data-go]").forEach((button) => {
   button.addEventListener("click", () => showTab(button.dataset.go));
 });
-
-function showAdminPanel(panel) {
-  if (!isAdmin) return;
-  ["adminAdd", "adminManage"].forEach((id) => {
-    $(id).classList.toggle("hidden", id !== panel);
-  });
-  document.querySelectorAll("[data-admin-tab]").forEach((button) => {
-    button.classList.toggle("active", button.dataset.adminTab === panel);
-  });
-}
-document.querySelectorAll("[data-admin-tab]").forEach((button) => {
-  button.addEventListener("click", () => showAdminPanel(button.dataset.adminTab));
+document.querySelectorAll("[data-start-mode]").forEach((button) => {
+  button.addEventListener("click", () => start(button.dataset.startMode));
 });
-$("homeReviewBtn")?.addEventListener("click", () => start("review"));
+document.querySelectorAll("[data-admin-tab]").forEach((button) => {
+  button.addEventListener("click", () => {
+    if (!isAdmin) return;
+    showTab(button.dataset.adminTab);
+  });
+});
 
 $("loginBtn").addEventListener("click", async () => {
   try {
@@ -132,7 +125,8 @@ onAuthStateChanged(auth, async (user) => {
   if (!user) {
     $("userLabel").textContent = "ログインしていません";
     isAdmin = false;
-    $("adminNav").classList.add("hidden");
+    $("adminManageNav").classList.add("hidden");
+    $("logoutBtn").classList.add("hidden");
     questions = {};
     profile = {};
     questionsListenerStarted = false;
@@ -141,13 +135,13 @@ onAuthStateChanged(auth, async (user) => {
   }
 
   $("userLabel").textContent = user.email || "ログイン中";
+  $("logoutBtn").classList.remove("hidden");
 
   try {
     const adminSnapshot = await get(ref(db, `admins/${user.uid}`));
     if (currentUser?.uid !== user.uid) return;
     isAdmin = adminSnapshot.val() === true;
-    $("adminNav").classList.toggle("hidden", !isAdmin);
-    showAdminPanel("adminAdd");
+    $("adminManageNav").classList.toggle("hidden", !isAdmin);
 
     if (!questionsListenerStarted) {
       questionsListenerStarted = true;
@@ -282,21 +276,15 @@ function renderLearningLibraryList() {
   }
 
   list.innerHTML = matched.map((question, index) => `
-    <details class="learning-item">
-      <summary class="learning-summary">
-        <span class="learning-number">${String(index + 1).padStart(2, "0")}</span>
-        <span class="learning-summary-text">${escapeHtml(question.question || "（問題文なし）")}</span>
-        <span class="accordion-indicator" aria-hidden="true"></span>
+    <details class="learning-card">
+      <summary>
+        <span class="card-number">${String(index + 1).padStart(2, "0")}</span>
+        <span class="learning-question">${escapeHtml(question.question || "（問題文なし）")}</span>
+        <span class="card-chevron" aria-hidden="true">⌄</span>
       </summary>
-      <div class="learning-content">
-        <div class="learning-detail">
-          <h4>解答</h4>
-          <p>${escapeHtml(question.answer || "解答は登録されていません。")}</p>
-        </div>
-        <div class="learning-detail">
-          <h4>解説</h4>
-          <p>${escapeHtml(question.explanation || "解説は登録されていません。")}</p>
-        </div>
+      <div class="learning-card-body">
+        <div class="learning-detail"><h4>正解</h4><p class="answer-text">${escapeHtml(question.answer || "解答は登録されていません。")}</p></div>
+        <div class="learning-detail"><h4>解説</h4><p>${escapeHtml(question.explanation || "解説は登録されていません。")}</p></div>
       </div>
     </details>
   `).join("");
@@ -348,16 +336,23 @@ function showQuestion() {
   answered = false;
   $("qCategory").textContent = question.category || "未分類";
   $("qCounter").textContent = `${currentIndex + 1} / ${currentSet.length}`;
+  $("quizProgress").style.width = `${Math.round((currentIndex / currentSet.length) * 100)}%`;
   $("qText").textContent = question.question || "";
   $("answerInput").value = "";
   $("answerInput").disabled = false;
   $("checkBtn").disabled = false;
   $("nextBtn").disabled = true;
   $("feedback").classList.add("hidden");
+  $("quizStage").classList.add("is-active");
 }
 
 $("startQuizBtn").addEventListener("click", () => start("quiz"));
 $("startReviewBtn").addEventListener("click", () => start("review"));
+$("startReviewBtnLegacy")?.addEventListener("click", () => start("review"));
+
+$("answerInput").addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !$("checkBtn").disabled) $("checkBtn").click();
+});
 
 $("checkBtn").addEventListener("click", async () => {
   if (answered || !currentUser) return;
@@ -407,6 +402,7 @@ $("nextBtn").addEventListener("click", () => {
   if (currentIndex >= currentSet.length) {
     msg("qText", "このセットは終了です！");
     $("qCounter").textContent = "完了";
+    $("quizProgress").style.width = "100%";
     $("qCategory").textContent = "";
     $("answerInput").value = "";
     $("answerInput").disabled = true;
@@ -501,25 +497,12 @@ function renderAdminList() {
   }
 
   container.innerHTML = list.map((question, index) => `
-    <details class="admin-question-item">
-      <summary class="admin-question-summary">
-        <span class="admin-question-index">${String(index + 1).padStart(2, "0")}</span>
-        <span class="admin-question-title">${escapeHtml(question.question || "（問題文なし）")}</span>
-        <span class="pill">${escapeHtml(question.category || "未分類")}</span>
-        <span class="accordion-indicator" aria-hidden="true"></span>
-      </summary>
-      <div class="admin-question-content">
-        <div class="admin-question-detail">
-          <b>解答</b>
-          <p>${escapeHtml(question.answer || "解答は登録されていません。")}</p>
-        </div>
-        <div class="admin-question-detail">
-          <b>解説</b>
-          <p>${escapeHtml(question.explanation || "解説は登録されていません。")}</p>
-        </div>
-        <div class="admin-question-actions">
-          <button class="danger" data-delete="${escapeHtml(question.id)}" type="button">この問題を削除</button>
-        </div>
+    <details class="admin-question-card">
+      <summary><span class="card-number">${String(index + 1).padStart(2, "0")}</span><span class="admin-summary-text"><span class="pill">${escapeHtml(question.category || "未分類")}</span><b>${escapeHtml(question.question || "（問題文なし）")}</b></span><span class="card-chevron" aria-hidden="true">⌄</span></summary>
+      <div class="admin-question-body">
+        <div class="admin-question-detail"><b>正解</b><p>${escapeHtml(question.answer || "解答は登録されていません。")}</p></div>
+        <div class="admin-question-detail"><b>解説</b><p>${escapeHtml(question.explanation || "解説は登録されていません。")}</p></div>
+        <div class="admin-question-actions"><button class="danger" data-delete="${escapeHtml(question.id)}" type="button">この問題を削除</button></div>
       </div>
     </details>
   `).join("");

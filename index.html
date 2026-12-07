@@ -10,10 +10,13 @@
   <script type="module" src="./app.js"></script>
 </head>
 <body>
-<header>
+<header class="site-header">
   <div class="bar">
-    <div class="brand">StudyQ</div>
-    <div id="userLabel" class="muted">ログインしていません</div>
+    <a class="brand" href="#home" aria-label="StudyQ ホーム">StudyQ<span class="brand-dot">.</span></a>
+    <div class="header-right">
+      <span id="userLabel" class="muted">ログインしていません</span>
+      <button id="logoutBtn" class="header-logout ghost hidden" type="button">ログアウト</button>
+    </div>
   </div>
 </header>
 
@@ -36,11 +39,11 @@
 
   <section id="appView" class="hidden">
     <nav class="nav" aria-label="メインメニュー">
-      <button class="active" data-tab="home">ホーム</button>
-      <button data-tab="quiz">学習</button>
-      <button data-tab="library">問題集</button>
-      <button data-tab="history">学習履歴</button>
-      <button id="adminNav" data-tab="adminPanel" class="hidden">管理</button>
+      <button class="active" data-tab="home"><span>⌂</span>ホーム</button>
+      <button data-tab="quiz"><span>✎</span>出題</button>
+      <button data-tab="library"><span>▤</span>問題集</button>
+      <button data-tab="history"><span>◷</span>学習記録</button>
+      <button id="adminManageNav" data-tab="adminManage" class="hidden"><span>⚙</span>管理</button>
     </nav>
 
     <section id="home" class="tab card">
@@ -51,54 +54,55 @@
         <div class="stat"><span class="muted">正解数</span><strong id="homeCorrect">0</strong></div>
         <div class="stat"><span class="muted">正答率</span><strong id="homeRate">0%</strong></div>
       </div>
-      <div class="row top-gap">
-        <button data-go="quiz">問題演習へ</button>
-        <button class="secondary" id="homeReviewBtn">間違えた問題を復習</button>
+      <div class="home-actions top-gap">
+        <button data-go="quiz">学習を始める <span aria-hidden="true">→</span></button>
+        <button class="secondary" data-go="library">問題集を見る</button>
       </div>
+      <div class="home-review-link"><button class="text-button" data-start-mode="review">間違えた問題を復習する →</button></div>
     </section>
 
-    <section id="quiz" class="tab card hidden">
-      <h2>問題演習</h2>
-      <label for="quizCategorySelect">出題カテゴリ</label>
-      <select id="quizCategorySelect">
-        <option value="all">すべてのカテゴリ</option>
-      </select>
-      <p class="muted small">カテゴリを選んでから出題を開始してください。</p>
-      <div class="quiz-meta">
-        <span class="pill" id="qCategory">カテゴリ</span>
-        <span class="muted" id="qCounter"></span>
+    <section id="quiz" class="tab quiz-page hidden">
+      <div class="page-intro">
+        <p class="eyebrow">YOUR STUDY SPACE</p>
+        <h1>問題演習</h1>
+        <p class="muted">一問ずつ、落ち着いて取り組みましょう。</p>
       </div>
-      <div class="question" id="qText">「ランダム出題を開始」を押してください。</div>
-      <label for="answerInput">解答
-        <input id="answerInput" placeholder="答えを入力" autocomplete="off">
-      </label>
-      <div class="row">
-        <button id="checkBtn">解答する</button>
-        <button id="nextBtn" class="secondary" disabled>次の問題</button>
-      </div>
-      <div id="feedback" class="feedback hidden" role="status"></div>
-      <button id="startQuizBtn" class="ghost top-gap">ランダム出題を開始</button>
-      <div class="inline-review">
-        <div>
-          <h3>間違えた問題を復習</h3>
-          <p class="muted small">過去に間違えた問題をもう一度解き直します。</p>
-          <p id="reviewCount" class="muted small">復習対象を確認中...</p>
+      <div class="quiz-setup card">
+        <div class="setup-heading"><div><span class="step-label">STEP 01</span><h2>学習範囲を選ぶ</h2></div><span class="setup-icon">⌖</span></div>
+        <label for="quizCategorySelect">出題カテゴリ</label>
+        <select id="quizCategorySelect"><option value="all">すべてのカテゴリ</option></select>
+        <div class="quiz-mode-row">
+          <button id="startQuizBtn" class="primary-action" type="button">ランダム出題を開始 <span>→</span></button>
+          <button id="startReviewBtn" class="secondary" type="button">間違いを復習</button>
         </div>
-        <button id="startReviewBtn" class="secondary">復習する</button>
+      </div>
+      <div class="quiz-stage card" id="quizStage">
+        <div class="quiz-stage-top"><span class="pill" id="qCategory">カテゴリ</span><span class="question-counter" id="qCounter">出題前</span></div>
+        <div class="progress-track"><div id="quizProgress" class="progress-value"></div></div>
+        <div class="question-label">QUESTION</div>
+        <div class="question" id="qText">カテゴリを選択して「ランダム出題を開始」を押してください。</div>
+        <label for="answerInput">あなたの解答</label>
+        <input id="answerInput" class="answer-input" placeholder="答えを入力してください" autocomplete="off" disabled>
+        <div class="quiz-actions">
+          <button id="checkBtn" class="primary-action" disabled>解答を確認する</button>
+          <button id="nextBtn" class="secondary" disabled>次の問題へ →</button>
+        </div>
+        <div id="feedback" class="feedback hidden" role="status"></div>
       </div>
     </section>
-
     <section id="library" class="tab card hidden">
-      <h2>問題一覧・インプット</h2>
-      <p class="muted">カテゴリを選択すると、そのカテゴリに登録されている問題・解答・解説をまとめて確認できます。</p>
-      <label for="libraryCategorySelect">学習するカテゴリ</label>
-      <select id="libraryCategorySelect">
-        <option value="">カテゴリを選択してください</option>
-      </select>
-      <p id="libraryCount" class="muted small" aria-live="polite">カテゴリを選択してください。</p>
+      <div class="page-intro compact-intro"><p class="eyebrow">KNOWLEDGE LIBRARY</p><h1>問題集</h1><p class="muted">カードを開くと、正解と解説を確認できます。</p></div>
+      <div class="library-toolbar">
+        <label for="libraryCategorySelect">カテゴリ</label>
+        <select id="libraryCategorySelect"><option value="">カテゴリを選択してください</option></select>
+      </div>
+      <p id="libraryCount" class="library-count" aria-live="polite">カテゴリを選択してください。</p>
       <div id="learningLibraryList" class="learning-library-list"></div>
     </section>
 
+    <section id="review" class="tab card hidden">
+      <h2>間違えた問題の復習</h2><p class="muted">過去に間違えた問題を出題します。</p><p id="reviewCount"></p><button id="startReviewBtnLegacy">復習を始める</button>
+    </section>
     <section id="history" class="tab card hidden">
       <h2>学習記録</h2>
       <div class="statgrid">
@@ -109,15 +113,11 @@
       <div id="historyList" class="history-list"></div>
     </section>
 
-    <section id="adminPanel" class="tab card hidden">
-      <h2>問題管理</h2>
-      <div class="admin-tabs" role="tablist" aria-label="管理メニュー">
-        <button type="button" class="active" data-admin-tab="adminAdd">問題を追加</button>
-        <button type="button" data-admin-tab="adminManage">登録済み問題</button>
-      </div>
-      <div id="adminAdd" class="admin-subpanel">
-
-      <p class="muted">新しい問題を登録します。登録済み問題の確認・編集・削除は「登録済み問題」から行えます。</p>
+    <section id="adminAdd" class="tab card hidden">
+      <div class="page-intro compact-intro"><p class="eyebrow">ADMINISTRATION</p><h1>問題管理</h1></div>
+      <div class="admin-tabs"><button type="button" class="secondary" data-admin-tab="adminManage">登録済み問題</button><button type="button" class="active" data-admin-tab="adminAdd">問題を追加</button></div>
+      <h2>新しい問題を追加</h2>
+      <p class="muted">新しい問題を登録します。登録済み問題の確認・削除は「問題を管理」から行えます。</p>
       <label for="newCategory">カテゴリ
         <input id="newCategory" placeholder="例：英単語">
       </label>
@@ -132,9 +132,12 @@
       </label>
       <button id="addQuestionBtn">問題を登録</button>
       <p id="adminMessage" class="muted" role="status"></p>
-      </div>
-      <div id="adminManage" class="admin-subpanel hidden">
-        <h3>登録済み問題</h3>
+    </section>
+
+    <section id="adminManage" class="tab card hidden">
+      <div class="page-intro compact-intro"><p class="eyebrow">ADMINISTRATION</p><h1>問題管理</h1></div>
+      <div class="admin-tabs"><button type="button" class="active" data-admin-tab="adminManage">登録済み問題</button><button type="button" class="secondary" data-admin-tab="adminAdd">問題を追加</button></div>
+      <h2>登録済み問題</h2>
       <p class="muted">カテゴリで絞り込み、問題・解答・解説を確認できます。不要な問題は個別またはカテゴリ単位で削除できます。</p>
       <label for="adminCategorySelect">表示するカテゴリ</label>
       <select id="adminCategorySelect">
@@ -146,12 +149,9 @@
       </div>
       <p id="adminManageMessage" class="muted" role="status"></p>
       <div id="questionList" class="admin-question-list"></div>
-      </div>
     </section>
 
-    <div class="row logout-row">
-      <button id="logoutBtn" class="ghost">ログアウト</button>
-    </div>
+
   </section>
   <p id="globalMessage" class="muted" role="status"></p>
 </main>

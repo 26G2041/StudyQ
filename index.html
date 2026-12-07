@@ -118,9 +118,28 @@
       <div class="admin-tabs"><button type="button" class="secondary" data-admin-tab="adminManage">登録済み問題</button><button type="button" class="active" data-admin-tab="adminAdd">問題を追加</button></div>
       <h2>新しい問題を追加</h2>
       <p class="muted">新しい問題を登録します。登録済み問題の確認・削除は「問題を管理」から行えます。</p>
-      <label for="newCategory">カテゴリ
-        <input id="newCategory" placeholder="例：英単語">
-      </label>
+
+      <div class="category-field">
+        <div class="category-field-header">
+          <label id="categoryFieldLabel" for="existingCategorySelect">カテゴリ</label>
+          <div class="segment-switch" role="tablist" aria-label="カテゴリの指定方法">
+            <button type="button" class="segment-option active" data-category-mode="existing" role="tab" aria-selected="true">既存から選択</button>
+            <button type="button" class="segment-option" data-category-mode="new" role="tab" aria-selected="false">＋ 新規作成</button>
+          </div>
+        </div>
+
+        <div id="existingCategoryPanel">
+          <select id="existingCategorySelect">
+            <option value="">未分類（カテゴリなし）</option>
+          </select>
+        </div>
+
+        <div id="newCategoryPanel" class="hidden">
+          <input id="newCategory" placeholder="新しいカテゴリ名を入力（例：英単語）" autocomplete="off">
+          <p id="categoryDuplicateHint" class="field-hint hidden" role="status"></p>
+        </div>
+      </div>
+
       <label for="newQuestion">問題
         <textarea id="newQuestion" placeholder="問題文"></textarea>
       </label>

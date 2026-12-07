@@ -27,6 +27,9 @@ let answered = false;
 let activeMode = "quiz";
 let questionsListenerStarted = false;
 let profileListenerStarted = false;
+let categoryInputMode = "existing";
+let categoryModeTouched = false;
+let pendingSelectedCategory = null;
 
 const msg = (id, text) => { $(id).textContent = text; };
 const normalize = (value) =>
@@ -149,6 +152,7 @@ onAuthStateChanged(auth, async (user) => {
         questions = snapshot.val() || {};
         renderAdminList();
         renderAdminCategoryOptions();
+        renderAddCategoryOptions();
         renderCategoryOptions();
         renderLearningLibrary();
         renderReviewCount();
@@ -413,9 +417,110 @@ $("nextBtn").addEventListener("click", () => {
   showQuestion();
 });
 
+function getSortedCategories() {
+  return [...new Set(
+    values(questions)
+      .map((question) => String(question.category || "").trim())
+      .filter(Boolean)
+  )].sort((a, b) => a.localeCompare(b, "ja"));
+}
+
+function setCategoryInputMode(mode, { focus = false } = {}) {
+  categoryInputMode = mode;
+  document.querySelectorAll("[data-category-mode]").forEach((button) => {
+    const isActive = button.dataset.categoryMode === mode;
+    button.classList.toggle("active", isActive);
+    button.setAttribute("aria-selected", String(isActive));
+  });
+
+  const isExisting = mode === "existing";
+  $("existingCategoryPanel").classList.toggle("hidden", !isExisting);
+  $("newCategoryPanel").classList.toggle("hidden", isExisting);
+  $("categoryFieldLabel").htmlFor = isExisting ? "existingCategorySelect" : "newCategory";
+
+  if (!isExisting && focus) {
+    $("newCategory").focus();
+  }
+}
+
+function renderAddCategoryOptions() {
+  const select = $("existingCategorySelect");
+  if (!select) return;
+
+  const previousValue = select.value;
+  const counts = {};
+  values(questions).forEach((question) => {
+    const cat = String(question.category || "").trim();
+    if (cat) counts[cat] = (counts[cat] || 0) + 1;
+  });
+
+  const categories = Object.keys(counts).sort((a, b) => a.localeCompare(b, "ja"));
+
+  select.replaceChildren();
+  const uncategorizedOption = document.createElement("option");
+  uncategorizedOption.value = "";
+  uncategorizedOption.textContent = "未分類（カテゴリなし）";
+  select.appendChild(uncategorizedOption);
+
+  categories.forEach((category) => {
+    const option = document.createElement("option");
+    option.value = category;
+    option.textContent = `${category}（${counts[category]}問）`;
+    select.appendChild(option);
+  });
+
+  if (pendingSelectedCategory !== null) {
+    select.value = categories.includes(pendingSelectedCategory) ? pendingSelectedCategory : "";
+    pendingSelectedCategory = null;
+  } else if (categories.includes(previousValue)) {
+    select.value = previousValue;
+  }
+
+  if (!categoryModeTouched) {
+    setCategoryInputMode(categories.length ? "existing" : "new");
+  }
+  updateCategoryDuplicateHint();
+}
+
+function updateCategoryDuplicateHint() {
+  const hint = $("categoryDuplicateHint");
+  const input = $("newCategory");
+  if (!hint || !input) return;
+
+  const value = input.value.trim();
+  if (!value) {
+    hint.classList.add("hidden");
+    hint.textContent = "";
+    return;
+  }
+
+  const matched = getSortedCategories().find((cat) => normalize(cat) === normalize(value));
+  if (matched) {
+    hint.textContent = `※ 既存のカテゴリ「${matched}」と同名のため、このカテゴリに追加されます。`;
+    hint.classList.remove("hidden");
+  } else {
+    hint.classList.add("hidden");
+    hint.textContent = "";
+  }
+}
+
+document.querySelectorAll("[data-category-mode]").forEach((button) => {
+  button.addEventListener("click", () => {
+    categoryModeTouched = true;
+    setCategoryInputMode(button.dataset.categoryMode, { focus: true });
+  });
+});
+
+$("newCategory").addEventListener("input", updateCategoryDuplicateHint);
+
 $("addQuestionBtn").addEventListener("click", async () => {
   if (!isAdmin) return;
-  const category = $("newCategory").value.trim();
+  const rawCategory = categoryInputMode === "existing"
+    ? $("existingCategorySelect").value.trim()
+    : $("newCategory").value.trim();
+  const matchedExisting = getSortedCategories().find((cat) => normalize(cat) === normalize(rawCategory));
+  const category = matchedExisting || rawCategory;
+
   const question = $("newQuestion").value.trim();
   const answer = $("newAnswer").value.trim();
   const explanation = $("newExplanation").value.trim();
@@ -436,7 +541,16 @@ $("addQuestionBtn").addEventListener("click", async () => {
     ["newCategory", "newQuestion", "newAnswer", "newExplanation"].forEach((id) => {
       $(id).value = "";
     });
-    msg("adminMessage", "問題を登録しました。");
+    updateCategoryDuplicateHint();
+
+    categoryModeTouched = true;
+    pendingSelectedCategory = category;
+    setCategoryInputMode("existing");
+    if ([...$("existingCategorySelect").options].some((opt) => opt.value === category)) {
+      $("existingCategorySelect").value = category;
+    }
+
+    msg("adminMessage", category ? `「${category}」に問題を登録しました。` : "問題を登録しました。");
   } catch {
     msg("adminMessage", "登録できませんでした。管理者設定とデータベースルールを確認してください。");
   }

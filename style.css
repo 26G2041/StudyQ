@@ -105,6 +105,18 @@ details[open] > summary .card-chevron { transform: rotate(180deg); }
 .learning-detail h4, .admin-question-detail b { margin: 0 0 5px; color: #71809a; font-size: .76rem; font-weight: 850; }
 .learning-detail p, .admin-question-detail p { margin: 0; color: #3f4e66; font-size: .92rem; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
 .learning-detail .answer-text { color: #176b47; font-weight: 800; }
+/* Category mode switcher */
+.category-field { margin: 13px 0 14px; }
+.category-field-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 7px; }
+.category-field-header label { margin: 0; }
+.segment-switch { display: inline-flex; align-items: center; gap: 3px; padding: 3px; background: var(--soft); border: 1px solid var(--line); border-radius: 11px; }
+.segment-option { padding: 6px 12px; border-radius: 8px; background: transparent; color: #61708a; font-size: .8rem; font-weight: 750; line-height: 1.2; box-shadow: none; }
+.segment-option:hover:not(:disabled) { background: #e9eef9; color: var(--ink); box-shadow: none; }
+.segment-option.active { background: #ffffff; color: var(--blue); box-shadow: 0 2px 6px #1e355714; }
+.segment-option.active:hover:not(:disabled) { background: #ffffff; color: var(--blue); }
+.category-field select,
+.category-field input { margin: 0; }
+.field-hint { margin: 7px 2px 0; padding: 7px 11px; border-radius: 9px; background: #eef2ff; color: #3154c9; font-size: .8rem; font-weight: 650; line-height: 1.5; }
 /* Admin */
 .admin-tabs { display: flex; gap: 8px; padding-bottom: 14px; margin-bottom: 20px; border-bottom: 1px solid var(--line); }
 .admin-tabs button { min-width: 140px; }

@@ -97,6 +97,12 @@ let selectedPdfFile = null;
 let pdfGenerating = false;
 let pdfGeneratedDrafts = [];
 let pdfjsLibPromise = null;
+let pdfAbortController = null;
+
+let bulkImportOpen = false;
+let parsedImportItems = [];
+let importParseErrors = [];
+let selectedImportFileName = "";
 
 const msg = (id, text) => {
   const el = $(id);
@@ -866,14 +872,173 @@ function openQuestionInEditor(questionId) {
   $("editQuestionInput")?.focus();
 }
 
+// --- CSV / JSON Export & Import Helpers ---
+function escapeCsvCell(value) {
+  const str = String(value ?? "");
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function buildQuestionsCsv(questionList) {
+  const header = ["category", "number", "question", "answer", "explanation"];
+  const rows = [header.join(",")];
+  questionList.forEach((item) => {
+    const meta = item._meta || parseQuestionMeta(item);
+    rows.push([
+      escapeCsvCell(meta.category || ""),
+      escapeCsvCell(meta.number !== null && meta.number !== undefined ? meta.number : ""),
+      escapeCsvCell(item.question || ""),
+      escapeCsvCell(item.answer || ""),
+      escapeCsvCell(item.explanation || "")
+    ].join(","));
+  });
+  return "\uFEFF" + rows.join("\r\n");
+}
+
+function buildQuestionsJson(questionList) {
+  const exported = questionList.map((item) => {
+    const meta = item._meta || parseQuestionMeta(item);
+    return {
+      category: meta.category || "",
+      number: meta.number !== null && meta.number !== undefined ? meta.number : null,
+      question: item.question || "",
+      answer: item.answer || "",
+      explanation: item.explanation || ""
+    };
+  });
+  return JSON.stringify(exported, null, 2);
+}
+
+function triggerFileDownload(filename, content, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function sanitizeFilenamePart(str) {
+  return String(str || "all")
+    .trim()
+    .replace(/[\\/:*?"<>|\s]+/g, "_")
+    .replace(/^_+|_+$/g, "") || "studyq";
+}
+
+function exportQuestionList(questionList, baseLabel, format) {
+  if (!questionList.length) return;
+  const dateStamp = new Date().toISOString().slice(0, 10);
+  const safeLabel = sanitizeFilenamePart(baseLabel);
+  if (format === "csv") {
+    triggerFileDownload(
+      `StudyQ_${safeLabel}_${dateStamp}.csv`,
+      buildQuestionsCsv(questionList),
+      "text/csv;charset=utf-8;"
+    );
+  } else {
+    triggerFileDownload(
+      `StudyQ_${safeLabel}_${dateStamp}.json`,
+      buildQuestionsJson(questionList),
+      "application/json;charset=utf-8;"
+    );
+  }
+}
+
+function parseCsvRows(text) {
+  const cleanText = String(text || "").replace(/^\uFEFF/, "");
+  const rows = [];
+  let row = [];
+  let cell = "";
+  let inQuotes = false;
+
+  for (let i = 0; i < cleanText.length; i += 1) {
+    const ch = cleanText[i];
+    const next = cleanText[i + 1];
+
+    if (inQuotes) {
+      if (ch === '"' && next === '"') {
+        cell += '"';
+        i += 1;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      row.push(cell);
+      cell = "";
+    } else if (ch === "\r" && next === "\n") {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = "";
+      i += 1;
+    } else if (ch === "\n" || ch === "\r") {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = "";
+    } else {
+      cell += ch;
+    }
+  }
+
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell);
+    rows.push(row);
+  }
+
+  return rows.filter((r) => r.some((c) => String(c || "").trim() !== ""));
+}
+
+function getLibraryExportTarget() {
+  const category = $("libraryCategorySelect")?.value || "";
+  const numberFilter = $("libraryNumberSelect")?.value || "all";
+  const all = getAllEnrichedQuestions();
+
+  if (!category) {
+    return {
+      list: all.sort((a, b) => {
+        const catCmp = a._meta.category.localeCompare(b._meta.category, "ja");
+        if (catCmp !== 0) return catCmp;
+        return (a._meta.number ?? Number.MAX_SAFE_INTEGER) - (b._meta.number ?? Number.MAX_SAFE_INTEGER);
+      }),
+      label: "全問題集"
+    };
+  }
+
+  const matched = all
+    .filter((item) => matchesCategoryAndNumber(item, category, numberFilter))
+    .sort((a, b) => (a._meta.number ?? Number.MAX_SAFE_INTEGER) - (b._meta.number ?? Number.MAX_SAFE_INTEGER));
+
+  const label = numberFilter === "all"
+    ? category
+    : numberFilter === "none"
+      ? `${category}_ナンバーなし`
+      : `${category}_#${numberFilter}`;
+
+  return { list: matched, label };
+}
+
 function renderLearningLibraryList() {
   const category = $("libraryCategorySelect").value;
   const numberFilter = $("libraryNumberSelect").value || "all";
   const list = $("learningLibraryList");
 
+  const allCount = questions ? Object.keys(questions).length : 0;
+  if ($("libraryExportCsvBtn")) $("libraryExportCsvBtn").disabled = allCount === 0;
+  if ($("libraryExportJsonBtn")) $("libraryExportJsonBtn").disabled = allCount === 0;
+
   if (!category) {
-    msg("libraryCount", questions && Object.keys(questions).length
-      ? "上の背表紙をクリックするか、カテゴリを選択してください。"
+    msg("libraryCount", allCount
+      ? "上の背表紙をクリックするか、カテゴリを選択してください（未選択時は全問を出力できます）。"
       : "まだ問題が登録されていません。");
     list.replaceChildren();
     return;
@@ -894,6 +1059,8 @@ function renderLearningLibraryList() {
       : `📖 ${category} #${numberFilter}`;
 
   msg("libraryCount", `${filterTitle}：収録 ${matched.length}問`);
+  if ($("libraryExportCsvBtn")) $("libraryExportCsvBtn").disabled = matched.length === 0;
+  if ($("libraryExportJsonBtn")) $("libraryExportJsonBtn").disabled = matched.length === 0;
 
   if (!matched.length) {
     list.textContent = "このナンバーに一致する問題はありません。";
@@ -941,6 +1108,16 @@ $("libraryCategorySelect").addEventListener("change", () => {
 $("libraryNumberSelect").addEventListener("change", () => {
   renderLibraryBookshelf();
   renderLearningLibraryList();
+});
+
+$("libraryExportCsvBtn")?.addEventListener("click", () => {
+  const { list, label } = getLibraryExportTarget();
+  exportQuestionList(list, label, "csv");
+});
+
+$("libraryExportJsonBtn")?.addEventListener("click", () => {
+  const { list, label } = getLibraryExportTarget();
+  exportQuestionList(list, label, "json");
 });
 
 // --- Quiz Execution ---
@@ -1665,7 +1842,7 @@ function handleGeminiHttpError(response, data) {
   return new Error(`AI処理に失敗しました（${apiMsg}）`);
 }
 
-async function fetchGeminiWithFastConfig(endpoint, apiKey, payload) {
+async function fetchGeminiWithFastConfig(endpoint, apiKey, payload, signal = undefined) {
   const fastPayload = {
     ...payload,
     generationConfig: {
@@ -1680,7 +1857,8 @@ async function fetchGeminiWithFastConfig(endpoint, apiKey, payload) {
       "Content-Type": "application/json",
       "x-goog-api-key": apiKey
     },
-    body: JSON.stringify(fastPayload)
+    body: JSON.stringify(fastPayload),
+    signal
   });
 
   if (response.status === 400) {
@@ -1693,7 +1871,8 @@ async function fetchGeminiWithFastConfig(endpoint, apiKey, payload) {
           "Content-Type": "application/json",
           "x-goog-api-key": apiKey
         },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payload),
+        signal
       });
     }
   }
@@ -1930,6 +2109,8 @@ async function extractPdfContentFast(file, rangeInput) {
     const chunks = [];
     let totalChars = 0;
     let extractedCount = 0;
+    let truncated = false;
+    let lastExtractedPage = targetPages[0] || 1;
 
     for (const pageNum of targetPages) {
       const page = await pdfDoc.getPage(pageNum);
@@ -1947,12 +2128,15 @@ async function extractPdfContentFast(file, rangeInput) {
           if (remain > 200) {
             chunks.push(block.slice(0, remain));
             extractedCount += 1;
+            lastExtractedPage = pageNum;
           }
+          truncated = true;
           break;
         }
         chunks.push(block);
         totalChars += block.length;
         extractedCount += 1;
+        lastExtractedPage = pageNum;
       }
     }
 
@@ -1962,12 +2146,17 @@ async function extractPdfContentFast(file, rangeInput) {
         mode: "text",
         text: combinedText,
         totalPages,
-        extractedPages: extractedCount
+        totalTargetPages: targetPages.length,
+        firstTargetPage: targetPages[0] || 1,
+        lastTargetPage: targetPages[targetPages.length - 1] || totalPages,
+        extractedPages: extractedCount,
+        lastExtractedPage,
+        truncated
       };
     }
-    return { mode: "binary", totalPages };
+    return { mode: "binary", totalPages, truncated: false };
   } catch {
-    return { mode: "binary", totalPages: 0 };
+    return { mode: "binary", totalPages: 0, truncated: false };
   }
 }
 
@@ -2043,18 +2232,21 @@ function extractCompletedJsonObjects(bufferText) {
 function updatePdfGenerateButtonState() {
   const btn = $("generateFromPdfBtn");
   const label = $("generateFromPdfBtnLabel");
+  const cancelBtn = $("cancelPdfGenerateBtn");
   if (!btn || !label) return;
 
   if (pdfGenerating) {
     btn.disabled = true;
     btn.classList.add("is-loading");
     label.textContent = "AIで高速生成中...";
+    cancelBtn?.classList.remove("hidden");
     return;
   }
 
   btn.classList.remove("is-loading");
   label.textContent = "PDFから問題を生成する";
   btn.disabled = !selectedPdfFile;
+  cancelBtn?.classList.add("hidden");
 }
 
 function setSelectedPdfFile(file) {
@@ -2141,6 +2333,7 @@ async function streamGeminiPdfQuestions({
   count,
   difficulty,
   userPrompt,
+  signal,
   onProgress
 }) {
   const difficultyGuide = {
@@ -2200,7 +2393,7 @@ async function streamGeminiPdfQuestions({
         }
       }
     }
-  });
+  }, signal);
 
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
@@ -2369,6 +2562,12 @@ $("pdfDeselectAllBtn")?.addEventListener("click", () => {
   renderPdfGeneratedList();
 });
 
+$("cancelPdfGenerateBtn")?.addEventListener("click", () => {
+  if (pdfAbortController) {
+    pdfAbortController.abort();
+  }
+});
+
 $("generateFromPdfBtn")?.addEventListener("click", async () => {
   if (!currentUser || pdfGenerating) return;
 
@@ -2395,6 +2594,12 @@ $("generateFromPdfBtn")?.addEventListener("click", async () => {
 
   pdfGenerating = true;
   pdfGeneratedDrafts = [];
+  pdfAbortController = new AbortController();
+  const truncateNotice = $("pdfTruncateNotice");
+  if (truncateNotice) {
+    truncateNotice.classList.add("hidden");
+    truncateNotice.textContent = "";
+  }
   renderPdfGeneratedList();
   updatePdfGenerateButtonState();
 
@@ -2406,6 +2611,14 @@ $("generateFromPdfBtn")?.addEventListener("click", async () => {
     const extractSec = ((performance.now() - startedAt) / 1000).toFixed(2);
 
     if (extracted.mode === "text") {
+      if (extracted.truncated && truncateNotice) {
+        const nextPage = Math.min(extracted.lastTargetPage, extracted.lastExtractedPage + 1);
+        const remainHint = extracted.lastExtractedPage < extracted.lastTargetPage
+          ? `続きのページ（例: ${nextPage}-${extracted.lastTargetPage}）は上の「対象ページ」欄に指定して再生成できます。`
+          : "ページ数を絞って「対象ページ」欄に指定すると全範囲を正確に抽出できます。";
+        truncateNotice.textContent = `⚠ テキスト抽出上限（${MAX_EXTRACTED_CHARS.toLocaleString()}文字）に達したため、${extracted.lastExtractedPage}ページ目までを抽出しました（対象 ${extracted.totalTargetPages}ページ中 ${extracted.extractedPages}ページ）。${remainHint}`;
+        truncateNotice.classList.remove("hidden");
+      }
       msg("pdfGenerateStatus", `テキスト抽出完了（${extracted.extractedPages}/${extracted.totalPages}ページ・${extractSec}秒）→ AI生成中...`);
     } else {
       msg("pdfGenerateStatus", "スキャンPDFとして直接解析中（少しお待ちください）...");
@@ -2421,6 +2634,7 @@ $("generateFromPdfBtn")?.addEventListener("click", async () => {
       count,
       difficulty,
       userPrompt,
+      signal: pdfAbortController.signal,
       onProgress: (partialList) => {
         pdfGeneratedDrafts = partialList;
         renderPdfGeneratedList({ incremental: true });
@@ -2437,9 +2651,19 @@ $("generateFromPdfBtn")?.addEventListener("click", async () => {
     const totalSec = ((performance.now() - startedAt) / 1000).toFixed(1);
     msg("pdfGenerateStatus", `${finalDrafts.length}問の生成が完了しました（所要時間：${totalSec}秒）！内容を確認して一括登録してください。`);
   } catch (error) {
-    msg("pdfGenerateStatus", error.message || "PDFからの問題生成中にエラーが発生しました。");
+    if (error?.name === "AbortError") {
+      if (pdfGeneratedDrafts.length > 0) {
+        renderPdfGeneratedList();
+        msg("pdfGenerateStatus", `生成を中止しました（途中まで生成された ${pdfGeneratedDrafts.length}問はそのまま編集・登録できます）。`);
+      } else {
+        msg("pdfGenerateStatus", "PDFからの問題生成を中止しました。");
+      }
+    } else {
+      msg("pdfGenerateStatus", error.message || "PDFからの問題生成中にエラーが発生しました。");
+    }
   } finally {
     pdfGenerating = false;
+    pdfAbortController = null;
     updatePdfGenerateButtonState();
   }
 });
@@ -2901,6 +3125,11 @@ function renderAdminList() {
       ? `${selectedCategory}（ナンバーなし）`
       : `${selectedCategory} #${selectedNumber}`;
 
+  const adminExportCsvBtn = $("adminExportCsvBtn");
+  const adminExportJsonBtn = $("adminExportJsonBtn");
+  if (adminExportCsvBtn) adminExportCsvBtn.disabled = list.length === 0;
+  if (adminExportJsonBtn) adminExportJsonBtn.disabled = list.length === 0;
+
   const bulkEditButton = $("openBulkEditBtn");
   if (bulkEditButton) {
     bulkEditButton.disabled = selectedCategory === "all" || list.length === 0;
@@ -3193,5 +3422,382 @@ $("deleteCategoryBtn").addEventListener("click", async () => {
   } catch {
     msg("adminManageMessage", "一括削除できませんでした。データベースの書き込みルールを確認してください。");
     renderAdminList();
+  }
+});
+
+// --- Admin Export & CSV / JSON Bulk Import ---
+$("adminExportCsvBtn")?.addEventListener("click", () => {
+  const list = getAdminFilteredQuestions();
+  const cat = $("adminCategorySelect")?.value || "all";
+  const num = $("adminNumberSelect")?.value || "all";
+  const label = cat === "all"
+    ? "管理問題一覧"
+    : num === "all"
+      ? cat
+      : num === "none"
+        ? `${cat}_ナンバーなし`
+        : `${cat}_#${num}`;
+  exportQuestionList(list, label, "csv");
+});
+
+$("adminExportJsonBtn")?.addEventListener("click", () => {
+  const list = getAdminFilteredQuestions();
+  const cat = $("adminCategorySelect")?.value || "all";
+  const num = $("adminNumberSelect")?.value || "all";
+  const label = cat === "all"
+    ? "管理問題一覧"
+    : num === "all"
+      ? cat
+      : num === "none"
+        ? `${cat}_ナンバーなし`
+        : `${cat}_#${num}`;
+  exportQuestionList(list, label, "json");
+});
+
+$("downloadSampleCsvBtn")?.addEventListener("click", () => {
+  const sampleCsv = "\uFEFF" + [
+    "category,number,question,answer,explanation",
+    "英単語,1,abandon の意味は？,見捨てる・放棄する,動詞として「〜を捨てる・断念する」という意味で使われます。",
+    "英単語,1,inevitable の意味は？,避けられない・必然的な,in（否定）+ evitable（避けられる）から成り立つ形容詞です。",
+    "情報処理,2,HTTPのデフォルトのポート番号は？,80,暗号化通信であるHTTPSのデフォルトポート番号は443です。"
+  ].join("\r\n");
+  triggerFileDownload("StudyQ_サンプルテンプレート.csv", sampleCsv, "text/csv;charset=utf-8;");
+});
+
+function resetBulkImportState() {
+  parsedImportItems = [];
+  importParseErrors = [];
+  selectedImportFileName = "";
+  if ($("importFileInput")) $("importFileInput").value = "";
+  msg("importFileLabel", "📂 クリックまたはドロップで CSV / JSON ファイルを選択");
+  const previewBox = $("importPreviewBox");
+  if (previewBox) {
+    previewBox.classList.add("hidden");
+    previewBox.innerHTML = "";
+  }
+  const execBtn = $("executeImportBtn");
+  if (execBtn) {
+    execBtn.disabled = true;
+    execBtn.textContent = "一括インポートを実行";
+  }
+}
+
+function openBulkImportPanel() {
+  closeBulkEditPanel();
+  editingQuestionId = null;
+  bulkImportOpen = true;
+  $("bulkImportPanel")?.classList.remove("hidden");
+  const currentCat = $("adminCategorySelect")?.value || "all";
+  const currentNum = $("adminNumberSelect")?.value || "all";
+  if ($("importDefaultCategoryInput") && currentCat !== "all") {
+    $("importDefaultCategoryInput").value = currentCat;
+  }
+  if ($("importDefaultNumberInput") && currentNum !== "all" && currentNum !== "none") {
+    $("importDefaultNumberInput").value = currentNum;
+  }
+  renderImportPreview();
+}
+
+function closeBulkImportPanel() {
+  bulkImportOpen = false;
+  $("bulkImportPanel")?.classList.add("hidden");
+  resetBulkImportState();
+}
+
+$("toggleImportPanelBtn")?.addEventListener("click", () => {
+  if (bulkImportOpen) {
+    closeBulkImportPanel();
+  } else {
+    openBulkImportPanel();
+  }
+});
+
+$("closeImportPanelBtn")?.addEventListener("click", closeBulkImportPanel);
+$("cancelImportBtn")?.addEventListener("click", closeBulkImportPanel);
+
+function resolveImportedRecord(rawItem) {
+  const defaultCatRaw = ($("importDefaultCategoryInput")?.value || "").trim().replace(/\s*#\d+$/, "").trim();
+  const defaultNumRaw = ($("importDefaultNumberInput")?.value || "").trim();
+
+  let cat = String(rawItem.category || "").trim();
+  let num = rawItem.number;
+
+  // Extract trailing "#N" if category includes it
+  const hashMatch = cat.match(/^(.*?)\s*#(\d+)$/);
+  if (hashMatch) {
+    cat = hashMatch[1].trim();
+    if (num === null || num === undefined || num === "") {
+      num = Number(hashMatch[2]);
+    }
+  }
+
+  if (!cat && defaultCatRaw) {
+    cat = defaultCatRaw;
+  }
+
+  // Match existing category casing if present
+  if (cat) {
+    const matchedExisting = getSortedBaseCategories().find(
+      (existing) => normalize(existing) === normalize(cat)
+    );
+    if (matchedExisting) cat = matchedExisting;
+  }
+
+  let resolvedNum = null;
+  if (num !== null && num !== undefined && String(num).trim() !== "") {
+    const parsed = Number(String(num).trim().replace(/^#/, ""));
+    if (Number.isInteger(parsed) && parsed > 0) {
+      resolvedNum = parsed;
+    }
+  } else if (defaultNumRaw !== "") {
+    const parsedDefault = Number(defaultNumRaw);
+    if (Number.isInteger(parsedDefault) && parsedDefault > 0) {
+      resolvedNum = parsedDefault;
+    }
+  }
+
+  return {
+    category: cat,
+    number: resolvedNum,
+    question: String(rawItem.question || "").trim(),
+    answer: String(rawItem.answer || "").trim(),
+    explanation: String(rawItem.explanation || "").trim()
+  };
+}
+
+function renderImportPreview() {
+  const previewBox = $("importPreviewBox");
+  const execBtn = $("executeImportBtn");
+  if (!previewBox || !execBtn) return;
+
+  if (!selectedImportFileName && !parsedImportItems.length && !importParseErrors.length) {
+    previewBox.classList.add("hidden");
+    execBtn.disabled = true;
+    execBtn.textContent = "一括インポートを実行";
+    return;
+  }
+
+  previewBox.classList.remove("hidden");
+  const resolvedList = parsedImportItems.map(resolveImportedRecord);
+  const sampleRows = resolvedList.slice(0, 5);
+
+  const errorHtml = importParseErrors.length
+    ? `<div class="import-error-note">⚠ スキップされた行（${importParseErrors.length}件）：${escapeHtml(importParseErrors.slice(0, 5).join(" / "))}${importParseErrors.length > 5 ? " ..." : ""}</div>`
+    : "";
+
+  const tableHtml = sampleRows.length
+    ? `
+      <div class="import-table-wrap">
+        <table class="import-preview-table">
+          <thead>
+            <tr>
+              <th>カテゴリ</th>
+              <th>ナンバー</th>
+              <th>問題文</th>
+              <th>正解</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${sampleRows.map((row) => `
+              <tr>
+                <td>${escapeHtml(row.category || "未分類")}</td>
+                <td>${row.number !== null ? `#${row.number}` : "なし"}</td>
+                <td>${escapeHtml(row.question)}</td>
+                <td>${escapeHtml(row.answer)}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>
+      ${resolvedList.length > 5 ? `<p class="muted small">...ほか ${resolvedList.length - 5}問</p>` : ""}
+    `
+    : "";
+
+  previewBox.innerHTML = `
+    <div class="import-preview-summary">
+      <strong>📄 ${escapeHtml(selectedImportFileName)}</strong>：
+      <span>登録可能 <b>${resolvedList.length}問</b></span>
+    </div>
+    ${errorHtml}
+    ${tableHtml}
+  `;
+
+  execBtn.disabled = resolvedList.length === 0;
+  execBtn.textContent = resolvedList.length > 0
+    ? `選択ファイルの ${resolvedList.length}問を一括インポート`
+    : "インポート可能な問題がありません";
+}
+
+async function handleImportFileSelection(file) {
+  if (!file) return;
+  selectedImportFileName = file.name;
+  msg("importFileLabel", `📄 選択中：${file.name}（${formatBytes(file.size)}）`);
+  parsedImportItems = [];
+  importParseErrors = [];
+
+  try {
+    const buffer = await file.arrayBuffer();
+    let text = new TextDecoder("utf-8").decode(buffer);
+    if (text.includes("\uFFFD")) {
+      try {
+        text = new TextDecoder("shift-jis").decode(buffer);
+      } catch {
+        // Fallback to UTF-8 decoded text
+      }
+    }
+
+    const isJson = file.name.toLowerCase().endsWith(".json") || text.trim().startsWith("[");
+    if (isJson) {
+      const parsed = JSON.parse(text);
+      if (!Array.isArray(parsed)) {
+        throw new Error("JSONファイルは問題オブジェクトの配列（[ ... ]）である必要があります。");
+      }
+      parsed.forEach((item, idx) => {
+        const q = String(item?.question ?? item?.問題 ?? "").trim();
+        const a = String(item?.answer ?? item?.正解 ?? "").trim();
+        if (!q || !a) {
+          importParseErrors.push(`${idx + 1}件目: 問題文または正解が空です`);
+          return;
+        }
+        parsedImportItems.push({
+          category: item?.category ?? item?.カテゴリ ?? "",
+          number: item?.number ?? item?.ナンバー ?? "",
+          question: q,
+          answer: a,
+          explanation: item?.explanation ?? item?.解説 ?? ""
+        });
+      });
+    } else {
+      const rows = parseCsvRows(text);
+      if (!rows.length) {
+        throw new Error("CSVファイルに有効なデータ行が見つかりませんでした。");
+      }
+
+      const headerAliases = {
+        category: ["category", "カテゴリ", "カテゴリー", "科目", "テーマ"],
+        number: ["number", "num", "ナンバー", "番号", "no", "回"],
+        question: ["question", "q", "問題", "問題文"],
+        answer: ["answer", "a", "正解", "答え", "解答"],
+        explanation: ["explanation", "exp", "解説", "説明", "備考"]
+      };
+
+      const firstRowNorm = rows[0].map((c) => String(c || "").trim().toLowerCase());
+      const colMap = { category: -1, number: -1, question: -1, answer: -1, explanation: -1 };
+      let hasHeader = false;
+
+      firstRowNorm.forEach((colName, idx) => {
+        Object.entries(headerAliases).forEach(([key, aliases]) => {
+          if (aliases.includes(colName)) {
+            colMap[key] = idx;
+            hasHeader = true;
+          }
+        });
+      });
+
+      let startRow = 0;
+      if (hasHeader && (colMap.question !== -1 || colMap.answer !== -1)) {
+        startRow = 1;
+      } else if (rows[0].length >= 4) {
+        colMap.category = 0;
+        colMap.number = 1;
+        colMap.question = 2;
+        colMap.answer = 3;
+        colMap.explanation = rows[0].length >= 5 ? 4 : -1;
+      } else if (rows[0].length >= 2) {
+        colMap.question = 0;
+        colMap.answer = 1;
+        colMap.explanation = rows[0].length >= 3 ? 2 : -1;
+      } else {
+        throw new Error("CSVの列構成を認識できませんでした。サンプルCSVの形式をご確認ください。");
+      }
+
+      for (let r = startRow; r < rows.length; r += 1) {
+        const cols = rows[r];
+        const q = colMap.question >= 0 ? String(cols[colMap.question] || "").trim() : "";
+        const a = colMap.answer >= 0 ? String(cols[colMap.answer] || "").trim() : "";
+        if (!q || !a) {
+          importParseErrors.push(`${r + 1}行目: 問題文または正解が空です`);
+          continue;
+        }
+        parsedImportItems.push({
+          category: colMap.category >= 0 ? cols[colMap.category] : "",
+          number: colMap.number >= 0 ? cols[colMap.number] : "",
+          question: q,
+          answer: a,
+          explanation: colMap.explanation >= 0 ? cols[colMap.explanation] : ""
+        });
+      }
+    }
+  } catch (error) {
+    importParseErrors.push(error.message || "ファイルの解析に失敗しました。");
+  }
+
+  renderImportPreview();
+}
+
+const importDropZone = $("importDropZone");
+const importFileInput = $("importFileInput");
+
+importDropZone?.addEventListener("click", () => importFileInput?.click());
+importDropZone?.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    importFileInput?.click();
+  }
+});
+importDropZone?.addEventListener("dragover", (event) => {
+  event.preventDefault();
+  importDropZone.classList.add("is-dragover");
+});
+importDropZone?.addEventListener("dragleave", () => {
+  importDropZone.classList.remove("is-dragover");
+});
+importDropZone?.addEventListener("drop", (event) => {
+  event.preventDefault();
+  importDropZone.classList.remove("is-dragover");
+  const file = event.dataTransfer?.files?.[0];
+  if (file) handleImportFileSelection(file);
+});
+importFileInput?.addEventListener("change", () => {
+  const file = importFileInput.files?.[0];
+  if (file) handleImportFileSelection(file);
+});
+
+$("importDefaultCategoryInput")?.addEventListener("input", renderImportPreview);
+$("importDefaultNumberInput")?.addEventListener("input", renderImportPreview);
+
+$("executeImportBtn")?.addEventListener("click", async () => {
+  if (!currentUser || !parsedImportItems.length) return;
+  const resolvedList = parsedImportItems.map(resolveImportedRecord).filter((r) => r.question && r.answer);
+  if (!resolvedList.length) return;
+
+  const updates = {};
+  resolvedList.forEach((item) => {
+    const newKey = push(ref(db, "questions")).key;
+    updates[`questions/${newKey}`] = {
+      category: item.category,
+      number: item.number,
+      question: item.question,
+      answer: item.answer,
+      explanation: item.explanation,
+      createdBy: currentUser.uid,
+      createdByEmail: currentUser.email || "",
+      createdAt: serverTimestamp()
+    };
+  });
+
+  const btn = $("executeImportBtn");
+  btn.disabled = true;
+  btn.textContent = "インポート中...";
+
+  try {
+    await update(ref(db), updates);
+    const count = resolvedList.length;
+    closeBulkImportPanel();
+    msg("adminManageMessage", `CSV / JSON から ${count}問を一括インポートしました！`);
+  } catch {
+    btn.disabled = false;
+    renderImportPreview();
+    msg("adminManageMessage", "一括インポートできませんでした。データベースの書き込みルールを確認してください。");
   }
 });

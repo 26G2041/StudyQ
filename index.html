@@ -389,7 +389,13 @@
           <select id="libraryNumberSelect" disabled><option value="all">すべてのナンバー</option></select>
         </div>
       </div>
-      <p id="libraryCount" class="library-count" aria-live="polite">上の背表紙をクリックするか、カテゴリを選択してください。</p>
+      <div class="library-count-bar">
+        <p id="libraryCount" class="library-count" aria-live="polite">上の背表紙をクリックするか、カテゴリを選択してください。</p>
+        <div class="export-btn-group" aria-label="問題集データのエクスポート">
+          <button id="libraryExportCsvBtn" type="button" class="secondary small-btn" disabled>⬇ CSV出力</button>
+          <button id="libraryExportJsonBtn" type="button" class="secondary small-btn" disabled>⬇ JSON出力</button>
+        </div>
+      </div>
       <div id="learningLibraryList" class="learning-library-list"></div>
     </section>
 
@@ -657,11 +663,15 @@
         <textarea id="pdfPromptInput" placeholder="例：第3章のネットワークプロトコルを中心に、略語の正式名称と役割を問う問題を作成してください。">資料内の重要な専門用語・キーワードとその定義を中心に、テストに出やすい一問一答を作成してください。</textarea>
 
         <div class="pdf-generate-footer">
-          <button id="generateFromPdfBtn" type="button" class="ai-btn" disabled>
-            <span class="ai-sparkle" aria-hidden="true">✦</span>
-            <span id="generateFromPdfBtnLabel">PDFから問題を生成する</span>
-          </button>
+          <div class="pdf-generate-btn-row">
+            <button id="generateFromPdfBtn" type="button" class="ai-btn" disabled>
+              <span class="ai-sparkle" aria-hidden="true">✦</span>
+              <span id="generateFromPdfBtnLabel">PDFから問題を生成する</span>
+            </button>
+            <button id="cancelPdfGenerateBtn" type="button" class="danger hidden">⏹ 生成を中止</button>
+          </div>
           <p id="pdfGenerateStatus" class="muted" role="status"></p>
+          <div id="pdfTruncateNotice" class="pdf-truncate-notice hidden" role="alert"></div>
         </div>
       </div>
 
@@ -729,8 +739,52 @@
       <div class="admin-manage-summary">
         <span id="adminQuestionCount" class="muted" aria-live="polite">0問</span>
         <div class="admin-manage-actions">
+          <button id="toggleImportPanelBtn" class="secondary" type="button">⬆ CSV / JSON一括インポート</button>
+          <button id="adminExportCsvBtn" class="secondary" type="button" disabled>⬇ CSV出力</button>
+          <button id="adminExportJsonBtn" class="secondary" type="button" disabled>⬇ JSON出力</button>
           <button id="openBulkEditBtn" class="secondary" type="button" disabled>カテゴリを選択すると一括変更できます</button>
           <button id="deleteCategoryBtn" class="danger" type="button" disabled>カテゴリを選択すると一括削除できます</button>
+        </div>
+      </div>
+
+      <div id="bulkImportPanel" class="bulk-edit-panel hidden" aria-label="CSV・JSON一括インポート">
+        <div class="bulk-edit-header">
+          <h3 class="bulk-edit-title">
+            <span>⬆ CSV / JSON から問題を一括インポート</span>
+          </h3>
+          <div class="import-header-actions">
+            <button id="downloadSampleCsvBtn" type="button" class="secondary small-btn">📄 サンプルCSVをダウンロード</button>
+            <button id="closeImportPanelBtn" type="button" class="ghost small-btn">✕ 閉じる</button>
+          </div>
+        </div>
+        <p class="admin-edit-hint">※ <code>category,number,question,answer,explanation</code>（または日本語ヘッダー <code>カテゴリ,ナンバー,問題,正解,解説</code>）形式のCSV、または同構造のJSON配列を読み込めます。</p>
+
+        <div class="import-controls-grid">
+          <div class="import-file-box">
+            <input id="importFileInput" type="file" accept=".csv,.json,text/csv,application/json" class="hidden">
+            <div id="importDropZone" class="import-dropzone" tabindex="0" role="button" aria-label="CSVまたはJSONファイルを選択">
+              <strong id="importFileLabel">📂 クリックまたはドロップで CSV / JSON ファイルを選択</strong>
+              <span class="muted small">Excel保存のCSV（UTF-8 / Shift-JIS）やJSONバックアップに対応</span>
+            </div>
+          </div>
+          <div class="import-defaults-box">
+            <label>空欄時のデフォルトカテゴリ（任意）
+              <input type="text" id="importDefaultCategoryInput" list="adminEditCategoryDatalist" placeholder="例：英単語（空欄で未分類）" autocomplete="off">
+            </label>
+            <label>空欄時のデフォルトナンバー（任意）
+              <div class="hash-input-wrap">
+                <span class="hash-prefix" aria-hidden="true">#</span>
+                <input type="number" id="importDefaultNumberInput" min="1" step="1" placeholder="なし">
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div id="importPreviewBox" class="import-preview-box hidden" aria-live="polite"></div>
+
+        <div class="bulk-edit-footer">
+          <button id="cancelImportBtn" type="button" class="secondary">キャンセル</button>
+          <button id="executeImportBtn" type="button" class="primary-action" disabled>一括インポートを実行</button>
         </div>
       </div>
 

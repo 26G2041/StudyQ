@@ -1017,3 +1017,131 @@ details[open] > summary .card-chevron { transform: rotate(180deg); }
   font-size: .86rem;
   color: #5c3b3b;
 }
+
+/* --- CSV/JSON Export & Import + PDF Cancel & Truncate Notice --- */
+.library-count-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+.library-count-bar .library-count {
+  margin: 0;
+}
+.export-btn-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pdf-generate-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.pdf-truncate-notice {
+  margin-top: 10px;
+  padding: 10px 14px;
+  border-radius: 9px;
+  background: #fffbeb;
+  border: 1px solid #f3d27a;
+  color: #63480c;
+  font-size: .86rem;
+  line-height: 1.5;
+}
+.import-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.import-controls-grid {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr;
+  gap: 14px;
+  margin-top: 10px;
+  align-items: stretch;
+}
+@media (max-width: 720px) {
+  .import-controls-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.import-dropzone {
+  height: 100%;
+  min-height: 96px;
+  padding: 14px;
+  border: 1.5px dashed #9fb7ac;
+  border-radius: 10px;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: border-color .15s ease, background-color .15s ease;
+}
+.import-dropzone:hover,
+.import-dropzone.is-dragover {
+  border-color: #234d3e;
+  background: #eef6f2;
+}
+.import-defaults-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.import-defaults-box label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: .84rem;
+  font-weight: 700;
+  margin: 0;
+}
+.import-preview-box {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid #c9dcd3;
+}
+.import-preview-summary {
+  font-size: .9rem;
+  color: #1f3f33;
+  margin-bottom: 8px;
+}
+.import-error-note {
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  border-radius: 7px;
+  background: #fdf4f4;
+  border: 1px solid #eccaca;
+  color: #7c2d2d;
+  font-size: .82rem;
+}
+.import-table-wrap {
+  overflow-x: auto;
+}
+.import-preview-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: .83rem;
+}
+.import-preview-table th,
+.import-preview-table td {
+  padding: 7px 10px;
+  border-bottom: 1px solid #e6ece9;
+  text-align: left;
+  vertical-align: top;
+}
+.import-preview-table th {
+  background: #f3f7f5;
+  color: #234d3e;
+  font-weight: 700;
+  white-space: nowrap;
+}

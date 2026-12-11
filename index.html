@@ -332,6 +332,10 @@
           </div>
         </div>
         <div id="quizSpineBar" class="quiz-spine-bar hidden" aria-label="ナンバークイック選択"></div>
+        <label id="quizIncludeHiddenWrap" class="checkbox-inline hidden">
+          <input id="quizIncludeHiddenCheck" type="checkbox">
+          <span id="quizIncludeHiddenLabel">🙈 学習完了（非表示）カテゴリーも出題に含める</span>
+        </label>
         <p id="quizFilterSummary" class="filter-summary-text" aria-live="polite">対象：0問</p>
         <div class="quiz-mode-row">
           <button id="startQuizBtn" class="primary-action" type="button">出題を開始 <span>→</span></button>
@@ -363,6 +367,7 @@
         <div class="quiz-result-actions">
           <button id="retryWrongBtn" class="primary-action" type="button">🔖 今回間違えた問題だけを解き直す（0問）</button>
           <button id="retrySameSessionBtn" class="secondary" type="button">もう一度同じ条件で解く</button>
+          <button id="resultHideCategoryBtn" type="button" class="secondary hidden">✓ このカテゴリを学習完了にして非表示</button>
         </div>
         <div id="resultWrongSection" class="result-wrong-section hidden">
           <h3>今回間違えた問題</h3>
@@ -392,7 +397,8 @@
       </div>
       <div class="library-count-bar">
         <p id="libraryCount" class="library-count" aria-live="polite">上の背表紙をクリックするか、カテゴリを選択してください。</p>
-        <div class="export-btn-group" aria-label="問題集データのエクスポート">
+        <div class="export-btn-group" aria-label="問題集データの操作・エクスポート">
+          <button id="libraryHideCategoryBtn" type="button" class="secondary small-btn hidden">✓ 学習完了（非表示）</button>
           <button id="libraryExportCsvBtn" type="button" class="secondary small-btn" disabled>⬇ CSV出力</button>
           <button id="libraryExportJsonBtn" type="button" class="secondary small-btn" disabled>⬇ JSON出力</button>
         </div>

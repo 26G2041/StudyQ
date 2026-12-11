@@ -39,6 +39,50 @@ let profileListenerStarted = false;
 let editingQuestionId = null;
 let bulkEditOpen = false;
 let bulkSmartSuggestion = null;
+let showHiddenInLibrary = false;
+
+function encodeCategoryKey(categoryName) {
+  const bytes = new TextEncoder().encode(String(categoryName || "").trim());
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function getHiddenCategorySet() {
+  const raw = profile?.hiddenCategories;
+  const hiddenSet = new Set();
+  if (!raw || typeof raw !== "object") return hiddenSet;
+  Object.values(raw).forEach((entry) => {
+    if (entry && typeof entry === "object" && entry.name) {
+      hiddenSet.add(String(entry.name).trim());
+    } else if (typeof entry === "string" && entry.trim()) {
+      hiddenSet.add(entry.trim());
+    }
+  });
+  return hiddenSet;
+}
+
+function isCategoryHidden(categoryName) {
+  const clean = String(categoryName || "").trim();
+  if (!clean) return false;
+  return getHiddenCategorySet().has(clean);
+}
+
+async function setCategoryHidden(categoryName, hidden) {
+  const clean = String(categoryName || "").trim();
+  if (!clean || !currentUser) return;
+  const key = encodeCategoryKey(clean);
+  const targetRef = ref(db, `users/${currentUser.uid}/hiddenCategories/${key}`);
+  try {
+    if (hidden) {
+      await set(targetRef, { name: clean, hiddenAt: Date.now() });
+      msg("globalMessage", `「${clean}」を学習完了として非表示にしました。`);
+    } else {
+      await remove(targetRef);
+      msg("globalMessage", `「${clean}」を再表示しました。`);
+    }
+  } catch {
+    msg("globalMessage", "カテゴリーの表示設定を保存できませんでした。通信状態を確認してください。");
+  }
+}
 
 const categoryStates = {
   add: {
@@ -505,6 +549,7 @@ onAuthStateChanged(auth, async (user) => {
     isAdmin = false;
     editingQuestionId = null;
     bulkEditOpen = false;
+    showHiddenInLibrary = false;
     $("adminManageNav").classList.add("hidden");
     $("logoutBtn").classList.add("hidden");
     questions = {};
@@ -547,7 +592,8 @@ onAuthStateChanged(auth, async (user) => {
         profile = snapshot.val() || {};
         renderStats();
         renderReviewCount();
-        updateQuizFilterSummary();
+        renderCategoryOptions();
+        renderLearningLibrary();
         renderHistory();
       }, () => {
         msg("globalMessage", "学習記録を読み込めませんでした。データベースルールを確認してください。");
@@ -640,13 +686,19 @@ function updateQuizFilterSummary() {
 
   const selectedCat = catSelect.value || "all";
   const selectedNum = numSelect.value || "all";
-  const matched = getAllEnrichedQuestions().filter((item) =>
-    matchesCategoryAndNumber(item, selectedCat, selectedNum)
-  );
+  const includeHidden = Boolean($("quizIncludeHiddenCheck")?.checked);
+  const hiddenSet = getHiddenCategorySet();
+
+  const matched = getAllEnrichedQuestions().filter((item) => {
+    if (selectedCat === "all" && !includeHidden && hiddenSet.has(item._meta.category)) {
+      return false;
+    }
+    return matchesCategoryAndNumber(item, selectedCat, selectedNum);
+  });
   const reviewMatched = matched.filter((item) => Boolean(profile.mistakes?.[item.id]));
 
   const scopeLabel = selectedCat === "all"
-    ? "すべての問題"
+    ? (includeHidden || hiddenSet.size === 0 ? "すべての問題" : "未完了カテゴリーすべて")
     : selectedNum === "all"
       ? `${selectedCat}（すべて）`
       : selectedNum === "none"
@@ -659,35 +711,66 @@ function updateQuizFilterSummary() {
 
 function renderCategoryOptions() {
   const select = $("quizCategorySelect");
+  if (!select) return;
   const selected = select.value;
   const statsMap = getCategoryStatsMap();
-  const categories = Object.keys(statsMap).sort((a, b) => a.localeCompare(b, "ja"));
+  const hiddenSet = getHiddenCategorySet();
+  const includeHidden = Boolean($("quizIncludeHiddenCheck")?.checked);
+
+  const allCategories = Object.keys(statsMap).sort((a, b) => a.localeCompare(b, "ja"));
+  const hiddenExistingCount = allCategories.filter((cat) => hiddenSet.has(cat)).length;
+
+  const wrap = $("quizIncludeHiddenWrap");
+  if (wrap) {
+    wrap.classList.toggle("hidden", hiddenExistingCount === 0);
+    if (hiddenExistingCount === 0 && $("quizIncludeHiddenCheck")) {
+      $("quizIncludeHiddenCheck").checked = false;
+    }
+    msg("quizIncludeHiddenLabel", `🙈 学習完了（${hiddenExistingCount}カテゴリー）も出題に含める`);
+  }
+
+  const visibleCategories = includeHidden
+    ? allCategories
+    : allCategories.filter((cat) => !hiddenSet.has(cat));
+
+  const visibleTotalCount = getAllEnrichedQuestions().filter(
+    (item) => includeHidden || !hiddenSet.has(item._meta.category)
+  ).length;
 
   select.replaceChildren();
   const allOption = document.createElement("option");
   allOption.value = "all";
-  allOption.textContent = `すべてのカテゴリ（全${getAllEnrichedQuestions().length}問）`;
+  allOption.textContent = hiddenExistingCount > 0 && !includeHidden
+    ? `未完了のカテゴリすべて（全${visibleTotalCount}問）`
+    : `すべてのカテゴリ（全${visibleTotalCount}問）`;
   select.appendChild(allOption);
 
-  categories.forEach((category) => {
+  visibleCategories.forEach((category) => {
     const info = statsMap[category];
     const numKeys = Object.keys(info.numberCounts).map(Number).sort((a, b) => a - b);
     const rangeTag = numKeys.length
       ? `・#${numKeys[0]}${numKeys.length > 1 ? `〜#${numKeys[numKeys.length - 1]}` : ""}`
       : "";
+    const hiddenSuffix = hiddenSet.has(category) ? " [学習完了]" : "";
     const option = document.createElement("option");
     option.value = category;
-    option.textContent = `${category}（${info.total}問${rangeTag}）`;
+    option.textContent = `${category}（${info.total}問${rangeTag}）${hiddenSuffix}`;
     select.appendChild(option);
   });
 
   if ([...select.options].some((option) => option.value === selected)) {
     select.value = selected;
+  } else {
+    select.value = "all";
   }
 
   populateNumberFilterSelect($("quizNumberSelect"), select.value);
   updateQuizFilterSummary();
 }
+
+$("quizIncludeHiddenCheck")?.addEventListener("change", () => {
+  renderCategoryOptions();
+});
 
 $("quizCategorySelect")?.addEventListener("change", () => {
   populateNumberFilterSelect($("quizNumberSelect"), $("quizCategorySelect").value);
@@ -704,11 +787,22 @@ function renderLibraryBookshelf() {
   if (!container) return;
 
   const statsMap = getCategoryStatsMap();
-  const categories = Object.keys(statsMap).sort((a, b) => a.localeCompare(b, "ja"));
+  const hiddenSet = getHiddenCategorySet();
+  const allCategories = Object.keys(statsMap).sort((a, b) => a.localeCompare(b, "ja"));
+  const hiddenCount = allCategories.filter((cat) => hiddenSet.has(cat)).length;
+
+  if (hiddenCount === 0) {
+    showHiddenInLibrary = false;
+  }
+
+  const categories = showHiddenInLibrary
+    ? allCategories
+    : allCategories.filter((cat) => !hiddenSet.has(cat));
+
   const activeCat = $("libraryCategorySelect")?.value || "";
   const activeNum = $("libraryNumberSelect")?.value || "all";
 
-  if (!categories.length) {
+  if (!allCategories.length) {
     container.innerHTML = `
       <div class="bookshelf-cabinet-header">
         <span class="bookshelf-cabinet-title">📚 問題集一覧</span>
@@ -720,8 +814,34 @@ function renderLibraryBookshelf() {
     return;
   }
 
+  const hiddenToggleHtml = hiddenCount > 0
+    ? `
+      <label class="bookshelf-hidden-toggle">
+        <input id="libraryShowHiddenCheck" type="checkbox" ${showHiddenInLibrary ? "checked" : ""}>
+        <span>🙈 非表示中（${hiddenCount}件）も表示</span>
+      </label>
+    `
+    : `<span class="bookshelf-cabinet-hint">タイトルで全件表示・右端ボタンで学習完了（非表示）</span>`;
+
+  if (!categories.length) {
+    container.innerHTML = `
+      <div class="bookshelf-cabinet-header">
+        <span class="bookshelf-cabinet-title">📚 問題集一覧</span>
+        ${hiddenToggleHtml}
+      </div>
+      <div class="bookshelf-empty">すべてのカテゴリーが「学習完了（非表示）」になっています。上のチェックを入れると再表示できます。</div>
+      <div class="bookshelf-plank"></div>
+    `;
+    $("libraryShowHiddenCheck")?.addEventListener("change", (e) => {
+      showHiddenInLibrary = Boolean(e.target.checked);
+      renderLearningLibrary();
+    });
+    return;
+  }
+
   const shelvesHtml = categories.map((cat) => {
     const info = statsMap[cat];
+    const isHiddenCat = hiddenSet.has(cat);
     const numKeys = Object.keys(info.numberCounts).map(Number).sort((a, b) => a - b);
     const isCatSelected = activeCat === cat;
 
@@ -764,17 +884,28 @@ function renderLibraryBookshelf() {
     }
 
     return `
-      <div class="shelf-tier">
+      <div class="shelf-tier ${isHiddenCat ? "is-hidden-tier" : ""}">
         <div class="shelf-header-row">
+          <div class="shelf-title-group">
+            <button
+              type="button"
+              class="shelf-series-btn ${isCatSelected && activeNum === "all" ? "is-active-series" : ""}"
+              data-shelf-cat="${escapeHtml(cat)}"
+              data-shelf-num="all"
+              title="「${escapeHtml(cat)}」のすべてを表示"
+            >
+              <span>📖 ${escapeHtml(cat)}</span>
+              <span class="small">（全${info.total}問）</span>
+            </button>
+            ${isHiddenCat ? `<span class="shelf-hidden-badge">学習完了・非表示中</span>` : ""}
+          </div>
           <button
             type="button"
-            class="shelf-series-btn ${isCatSelected && activeNum === "all" ? "is-active-series" : ""}"
-            data-shelf-cat="${escapeHtml(cat)}"
-            data-shelf-num="all"
-            title="「${escapeHtml(cat)}」のすべてを表示"
+            class="shelf-hide-btn ${isHiddenCat ? "is-restore" : ""}"
+            data-toggle-hide-cat="${escapeHtml(cat)}"
+            data-next-hidden="${isHiddenCat ? "0" : "1"}"
           >
-            <span>📖 ${escapeHtml(cat)}</span>
-            <span class="small">（全${info.total}問）</span>
+            ${isHiddenCat ? "👁 再表示する" : "✓ 学習完了（非表示）"}
           </button>
         </div>
         <div class="shelf-books-row">
@@ -788,10 +919,23 @@ function renderLibraryBookshelf() {
   container.innerHTML = `
     <div class="bookshelf-cabinet-header">
       <span class="bookshelf-cabinet-title">📚 問題集一覧（背表紙をクリックして表示）</span>
-      <span class="bookshelf-cabinet-hint">タイトルで全件表示・背表紙でナンバー（#1, #2...）指定</span>
+      ${hiddenToggleHtml}
     </div>
     ${shelvesHtml}
   `;
+
+  $("libraryShowHiddenCheck")?.addEventListener("change", (e) => {
+    showHiddenInLibrary = Boolean(e.target.checked);
+    renderLearningLibrary();
+  });
+
+  container.querySelectorAll("[data-toggle-hide-cat]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const targetCat = btn.dataset.toggleHideCat || "";
+      const nextHidden = btn.dataset.nextHidden === "1";
+      await setCategoryHidden(targetCat, nextHidden);
+    });
+  });
 
   container.querySelectorAll("[data-shelf-cat]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -818,7 +962,11 @@ function renderLearningLibrary() {
 
   const selected = select.value;
   const statsMap = getCategoryStatsMap();
-  const categories = Object.keys(statsMap).sort((a, b) => a.localeCompare(b, "ja"));
+  const hiddenSet = getHiddenCategorySet();
+  const allCategories = Object.keys(statsMap).sort((a, b) => a.localeCompare(b, "ja"));
+  const categories = showHiddenInLibrary
+    ? allCategories
+    : allCategories.filter((cat) => !hiddenSet.has(cat));
 
   select.replaceChildren();
   const placeholder = document.createElement("option");
@@ -832,14 +980,17 @@ function renderLearningLibrary() {
     const rangeTag = numKeys.length
       ? `・#${numKeys[0]}${numKeys.length > 1 ? `〜#${numKeys[numKeys.length - 1]}` : ""}`
       : "";
+    const hiddenSuffix = hiddenSet.has(category) ? " [非表示中]" : "";
     const option = document.createElement("option");
     option.value = category;
-    option.textContent = `${category}（${info.total}問${rangeTag}）`;
+    option.textContent = `${category}（${info.total}問${rangeTag}）${hiddenSuffix}`;
     select.appendChild(option);
   });
 
   if (categories.includes(selected)) {
     select.value = selected;
+  } else {
+    select.value = "";
   }
 
   populateNumberFilterSelect($("libraryNumberSelect"), select.value);
@@ -1040,12 +1191,22 @@ function renderLearningLibraryList() {
   if ($("libraryExportCsvBtn")) $("libraryExportCsvBtn").disabled = allCount === 0;
   if ($("libraryExportJsonBtn")) $("libraryExportJsonBtn").disabled = allCount === 0;
 
+  const hideBtn = $("libraryHideCategoryBtn");
   if (!category) {
+    hideBtn?.classList.add("hidden");
     msg("libraryCount", allCount
       ? "上の背表紙をクリックするか、カテゴリを選択してください（未選択時は全問を出力できます）。"
       : "まだ問題が登録されていません。");
     list.replaceChildren();
     return;
+  }
+
+  if (hideBtn) {
+    const hiddenNow = isCategoryHidden(category);
+    hideBtn.classList.remove("hidden");
+    hideBtn.textContent = hiddenNow ? "👁 このカテゴリを再表示" : "✓ 学習完了（非表示）";
+    hideBtn.dataset.targetCategory = category;
+    hideBtn.dataset.nextHidden = hiddenNow ? "0" : "1";
   }
 
   const matched = getAllEnrichedQuestions()
@@ -1124,6 +1285,13 @@ $("libraryExportJsonBtn")?.addEventListener("click", () => {
   exportQuestionList(list, label, "json");
 });
 
+$("libraryHideCategoryBtn")?.addEventListener("click", async () => {
+  const btn = $("libraryHideCategoryBtn");
+  const cat = btn?.dataset.targetCategory || "";
+  if (!cat) return;
+  await setCategoryHidden(cat, btn.dataset.nextHidden === "1");
+});
+
 // --- Quiz Execution ---
 function start(mode, customQuestions = null) {
   const allQuestions = getAllEnrichedQuestions();
@@ -1140,9 +1308,14 @@ function start(mode, customQuestions = null) {
   if (Array.isArray(customQuestions)) {
     filtered = [...customQuestions];
   } else {
-    filtered = allQuestions.filter((item) =>
-      matchesCategoryAndNumber(item, selectedCategory, selectedNumber)
-    );
+    const includeHidden = Boolean($("quizIncludeHiddenCheck")?.checked);
+    const hiddenSet = getHiddenCategorySet();
+    filtered = allQuestions.filter((item) => {
+      if (selectedCategory === "all" && !includeHidden && hiddenSet.has(item._meta.category)) {
+        return false;
+      }
+      return matchesCategoryAndNumber(item, selectedCategory, selectedNumber);
+    });
     if (mode === "review") {
       filtered = filtered.filter((item) => Boolean(profile.mistakes?.[item.id]));
     }
@@ -1303,9 +1476,27 @@ function showQuizResult() {
     wrongList.innerHTML = "";
   }
 
+  const resultHideBtn = $("resultHideCategoryBtn");
+  if (resultHideBtn) {
+    const targetCat = lastQuizOptions?.category && lastQuizOptions.category !== "all"
+      ? lastQuizOptions.category
+      : "";
+    const canHide = Boolean(targetCat) && !isCategoryHidden(targetCat);
+    resultHideBtn.classList.toggle("hidden", !canHide);
+    resultHideBtn.dataset.targetCategory = targetCat;
+    resultHideBtn.textContent = `✓ 「${targetCat}」を学習完了にして非表示`;
+  }
+
   resultCard.classList.remove("hidden");
   resultCard.scrollIntoView({ behavior: "smooth", block: "start" });
 }
+
+$("resultHideCategoryBtn")?.addEventListener("click", async () => {
+  const cat = $("resultHideCategoryBtn")?.dataset.targetCategory || "";
+  if (!cat) return;
+  await setCategoryHidden(cat, true);
+  $("resultHideCategoryBtn")?.classList.add("hidden");
+});
 
 $("startQuizBtn").addEventListener("click", () => start("quiz"));
 $("startReviewBtn").addEventListener("click", () => start("review"));

@@ -1279,3 +1279,67 @@ details[open] > summary .card-chevron { transform: rotate(180deg); }
 .cs-nlm-link-btn:hover {
   background: var(--forest-dark);
 }
+
+/* --- 学習完了カテゴリーの非表示・再表示コントロール --- */
+.bookshelf-hidden-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 248, 232, 0.12);
+  border: 1px solid rgba(231, 207, 160, 0.35);
+  color: #f3e6cf;
+  font-size: .78rem;
+  font-weight: 700;
+  cursor: pointer;
+  margin: 0;
+}
+.bookshelf-hidden-toggle input {
+  width: auto;
+  margin: 0;
+}
+.shelf-title-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.shelf-hidden-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(231, 207, 160, 0.2);
+  border: 1px solid rgba(231, 207, 160, 0.45);
+  color: #f3dfb8;
+  font-size: .72rem;
+  font-weight: 700;
+}
+.shelf-hide-btn {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(231, 207, 160, 0.32);
+  color: #e6d7be;
+  font-size: .75rem;
+  font-weight: 700;
+  box-shadow: none;
+}
+.shelf-hide-btn:hover:not(:disabled) {
+  background: rgba(231, 207, 160, 0.22);
+  color: #fffdf8;
+  box-shadow: none;
+}
+.shelf-hide-btn.is-restore {
+  background: rgba(58, 125, 98, 0.38);
+  border-color: #9fd1b9;
+  color: #ecfaf3;
+}
+.shelf-tier.is-hidden-tier {
+  opacity: 0.72;
+}
+.shelf-tier.is-hidden-tier .shelf-books-row {
+  outline: 1px dashed rgba(231, 207, 160, 0.45);
+}

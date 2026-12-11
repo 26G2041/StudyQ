@@ -1145,3 +1145,137 @@ details[open] > summary .card-chevron { transform: rotate(180deg); }
   font-weight: 700;
   white-space: nowrap;
 }
+
+/* --- 持ち込みPDF・NotebookLM準備タブ --- */
+.cs-options-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-top: 12px;
+}
+.cs-prompt-meta-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+@media (max-width: 720px) {
+  .cs-options-grid,
+  .cs-prompt-meta-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.cs-output-area {
+  margin-top: 14px;
+  padding: 13px 15px;
+  border-radius: 10px;
+  background: #fffefb;
+  border: 1px solid #c3d6c9;
+}
+.cs-output-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+  color: var(--forest);
+}
+.cs-output-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cs-output-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: #f4f8f5;
+  border: 1px solid #d5e3dc;
+}
+.cs-output-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.cs-output-meta strong {
+  font-size: .88rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cs-file-dl-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 13px;
+  border-radius: 8px;
+  background: var(--forest);
+  color: #fffdf8;
+  font-size: .82rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+.cs-file-dl-btn:hover {
+  background: var(--forest-dark);
+}
+.preset-chip.active {
+  background: var(--forest);
+  border-color: var(--forest-dark);
+  color: #fffdf8;
+}
+.cs-prompt-textarea {
+  font-size: .85rem;
+  line-height: 1.55;
+  background: #fffefb;
+}
+.cs-copy-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 10px;
+}
+.cs-copy-status {
+  font-size: .85rem;
+  font-weight: 700;
+  color: var(--forest);
+}
+.cs-notebooklm-card {
+  background: #f3f7f5;
+  border-color: #bfd4c8;
+}
+.cs-guide-steps {
+  margin: 0 0 16px;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: .9rem;
+  line-height: 1.6;
+}
+.cs-notebooklm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.cs-nlm-link-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 11px 18px;
+  border-radius: 10px;
+  background: var(--forest);
+  color: #fffdf8;
+  font-size: .92rem;
+  font-weight: 700;
+  text-decoration: none;
+  box-shadow: 0 3px 10px rgba(35, 77, 62, 0.22);
+}
+.cs-nlm-link-btn:hover {
+  background: var(--forest-dark);
+}

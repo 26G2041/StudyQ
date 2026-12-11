@@ -427,7 +427,11 @@ function showTab(tab) {
   document.querySelectorAll(".tab").forEach((section) => section.classList.add("hidden"));
   $(tab).classList.remove("hidden");
   document.querySelectorAll("[data-tab]").forEach((button) => {
-    const isAdminTab = tab === "adminAdd" || tab === "adminPdf" || tab === "adminManage";
+    const isAdminTab =
+      tab === "adminAdd" ||
+      tab === "adminPdf" ||
+      tab === "adminManage" ||
+      tab === "adminCheatSheet";
     button.classList.toggle("active", button.dataset.tab === tab || (isAdminTab && button.dataset.tab === "adminManage"));
   });
 }
@@ -3801,3 +3805,401 @@ $("executeImportBtn")?.addEventListener("click", async () => {
     msg("adminManageMessage", "一括インポートできませんでした。データベースの書き込みルールを確認してください。");
   }
 });
+
+// --- テスト持ち込み用（A4両面）PDF分割・圧縮 ＆ NotebookLM 誘導 ---
+const PDFLIB_CDN_URL = "https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/+esm";
+let pdfLibPromise = null;
+let csSelectedFile = null;
+let csTotalPages = 0;
+let csGeneratedFiles = [];
+let csActivePreset = "balanced";
+
+function getPdfLib() {
+  if (!pdfLibPromise) {
+    pdfLibPromise = import(PDFLIB_CDN_URL);
+  }
+  return pdfLibPromise;
+}
+
+const CS_PROMPT_TEMPLATES = {
+  balanced: ({ subject, focus }) => `${subject ? `【対象科目】${subject}\n` : ""}${focus ? `【重点範囲】${focus}\n` : ""}アップロードした資料の内容をもとに、テスト持ち込み用の「A4両面1枚（表面1ページ・裏面1ページの計2ページ）」に印刷して使う超高密度チートシートを作成してください。
+
+【出力ルール・構成】
+1. 情報密度を極限まで高め、冗長な挨拶や前置きは一切省き、すべて箇条書き・比較表・短い定義文で出力してください。
+2. 以下の2ページ構成に厳密に分けて出力してください。
+
+■ 【表面（1ページ目）：全体マップ・重要用語・比較表】
+- 単元全体の構造・流れ（3〜5行の要点マップ）
+- テスト頻出の重要キーワードと一言定義（重要度順）
+- 混同しやすい概念・手法・用語の比較表（Markdown表形式）
+
+■ 【裏面（2ページ目）：公式・手順・頻出パターン・ひっかけ対策】
+- 暗記必須の公式・法則・基準値・例外条件
+- 典型問題の解き方・判断フロー（Step1 → Step2 → Step3）
+- 試験で狙われやすい「ひっかけポイント・誤答パターン」一覧
+
+3. A4用紙1枚の裏表に文字サイズ小さめで収まる分量（各ページ約1,200〜1,600字目安）に凝縮し、資料に書かれている事実・数値のみに基づいて正確にまとめてください。`,
+
+  formula: ({ subject, focus }) => `${subject ? `【対象科目】${subject}\n` : ""}${focus ? `【重点範囲】${focus}\n` : ""}アップロードした資料の内容をもとに、計算・理系・技術科目のテスト持ち込み用「A4両面1枚（計2ページ）」の公式＆解法チートシートを作成してください。
+
+【出力ルール・構成】
+前置きは不要です。そのままA4裏表に印刷できる形式で出力してください。
+
+■ 【表面（1ページ目）：公式一覧・変数の意味・適用条件】
+- 重要公式・定理の一覧（各公式ごとに「式」「各記号の定義と単位」「使える前提条件」をセットで記載）
+- 定数・単位換算・近似条件・グラフの読み取りポイント
+
+■ 【裏面（2ページ目）：典型パターンの解法アルゴリズム・検算チェック】
+- 問題文のキーワードからどの公式を選ぶかの判断チャート
+- 頻出計算問題の解法ステップ（1→2→3）と途中式の注意点
+- 符号ミス・単位忘れ・境界条件などの典型的な減点ポイント集
+
+A4両面1枚に収まるよう、簡潔かつ網羅的に凝縮してください。`,
+
+  essay: ({ subject, focus }) => `${subject ? `【対象科目】${subject}\n` : ""}${focus ? `【重点範囲】${focus}\n` : ""}アップロードした資料の内容をもとに、論述・記述式テスト持ち込み用「A4両面1枚（計2ページ）」の論点＆答案構成チートシートを作成してください。
+
+【出力ルール・構成】
+前置きは不要です。そのままA4裏表に印刷できる形式で出力してください。
+
+■ 【表面（1ページ目）：核心テーマ・因果関係・重要語句】
+- 講義全体のコアメッセージと時代/理論の変遷・背景
+- 記述答案で採点基準（加点要素）になりやすい必須専門用語と定義
+- 対立する立場・メリット/デメリットの対比表
+
+■ 【裏面（2ページ目）：想定論述テーマ別の模範構成フレームワーク】
+- 出題されやすい論述テーマ（4〜6個）ごとの「結論 → 根拠1 → 根拠2 → 限界/課題」の骨子メモ
+- 具体例・事例・根拠データの引用リスト
+- 説明不足・論点ズレを防ぐための記述チェックリスト
+
+A4両面1枚に収まる高密度な要約として出力してください。`
+};
+
+function updateCsPromptPreview() {
+  const textarea = $("csPromptTextarea");
+  if (!textarea) return;
+  const subject = ($("csSubjectInput")?.value || "").trim();
+  const focus = ($("csFocusInput")?.value || "").trim();
+  const builder = CS_PROMPT_TEMPLATES[csActivePreset] || CS_PROMPT_TEMPLATES.balanced;
+  textarea.value = builder({ subject, focus });
+}
+
+function revokeCsGeneratedUrls() {
+  csGeneratedFiles.forEach((item) => {
+    if (item.url) URL.revokeObjectURL(item.url);
+  });
+  csGeneratedFiles = [];
+}
+
+async function handleCsPdfSelection(file) {
+  if (!file) return;
+  if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+    msg("csProcessStatus", "PDFファイル（.pdf）を選択してください。");
+    return;
+  }
+
+  csSelectedFile = file;
+  csTotalPages = 0;
+  revokeCsGeneratedUrls();
+  $("csOutputArea")?.classList.add("hidden");
+  $("csPdfDropZone")?.classList.add("hidden");
+  $("csPdfFileInfo")?.classList.remove("hidden");
+  msg("csPdfFileName", file.name);
+  msg("csPdfFileSize", `${formatBytes(file.size)} ・ ページ数を読み込み中...`);
+  if ($("csProcessPdfBtn")) $("csProcessPdfBtn").disabled = false;
+  msg("csProcessStatus", "");
+
+  try {
+    const { PDFDocument } = await getPdfLib();
+    const buf = await file.arrayBuffer();
+    const doc = await PDFDocument.load(buf, { ignoreEncryption: true });
+    csTotalPages = doc.getPageCount();
+    msg("csPdfFileSize", `${formatBytes(file.size)} ・ 全 ${csTotalPages} ページ`);
+  } catch {
+    msg("csPdfFileSize", `${formatBytes(file.size)}`);
+  }
+}
+
+function clearCsPdfSelection() {
+  csSelectedFile = null;
+  csTotalPages = 0;
+  revokeCsGeneratedUrls();
+  if ($("csPdfFileInput")) $("csPdfFileInput").value = "";
+  $("csPdfFileInfo")?.classList.add("hidden");
+  $("csPdfDropZone")?.classList.remove("hidden");
+  $("csOutputArea")?.classList.add("hidden");
+  if ($("csProcessPdfBtn")) $("csProcessPdfBtn").disabled = true;
+  msg("csProcessStatus", "");
+}
+
+function buildPageGroups(totalPages) {
+  const mode = $("csSplitModeSelect")?.value || "range";
+  if (mode === "all") {
+    return [{
+      pages: Array.from({ length: totalPages }, (_, i) => i + 1),
+      suffix: "compressed"
+    }];
+  }
+  if (mode === "range") {
+    const rawRange = $("csPageRangeInput")?.value || "";
+    const pages = parsePageRange(rawRange, totalPages);
+    const label = rawRange.trim()
+      ? `p${pages[0]}-${pages[pages.length - 1]}`
+      : `p1-${totalPages}`;
+    return [{ pages, suffix: label }];
+  }
+  const chunkSize = Math.max(1, Math.min(200, Number($("csChunkSizeInput")?.value) || 15));
+  const groups = [];
+  for (let start = 1; start <= totalPages; start += chunkSize) {
+    const end = Math.min(totalPages, start + chunkSize - 1);
+    const pages = [];
+    for (let p = start; p <= end; p += 1) pages.push(p);
+    groups.push({
+      pages,
+      suffix: `part${groups.length + 1}_p${start}-${end}`
+    });
+  }
+  return groups;
+}
+
+async function createLosslessPdfGroup(srcDoc, pageNumbers, PDFDocument) {
+  const outDoc = await PDFDocument.create();
+  const indices = pageNumbers.map((p) => p - 1);
+  const copiedPages = await outDoc.copyPages(srcDoc, indices);
+  copiedPages.forEach((page) => outDoc.addPage(page));
+  return outDoc.save({ useObjectStreams: true });
+}
+
+async function createRasterCompressedPdfGroup(pdfjsDoc, pageNumbers, PDFDocument, { scale, quality, grayscale }) {
+  const outDoc = await PDFDocument.create();
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d", { willReadFrequently: grayscale });
+
+  for (const pageNum of pageNumbers) {
+    const page = await pdfjsDoc.getPage(pageNum);
+    const viewport = page.getViewport({ scale });
+    canvas.width = Math.max(1, Math.floor(viewport.width));
+    canvas.height = Math.max(1, Math.floor(viewport.height));
+
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport }).promise;
+
+    if (grayscale) {
+      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const data = imgData.data;
+      for (let i = 0; i < data.length; i += 4) {
+        const lum = data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
+        data[i] = lum;
+        data[i + 1] = lum;
+        data[i + 2] = lum;
+      }
+      ctx.putImageData(imgData, 0, 0);
+    }
+
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+    const jpgBytes = await blob.arrayBuffer();
+    const embeddedImg = await outDoc.embedJpg(jpgBytes);
+
+    const origViewport = page.getViewport({ scale: 1 });
+    const pdfPage = outDoc.addPage([origViewport.width, origViewport.height]);
+    pdfPage.drawImage(embeddedImg, {
+      x: 0,
+      y: 0,
+      width: origViewport.width,
+      height: origViewport.height
+    });
+  }
+
+  canvas.width = 0;
+  canvas.height = 0;
+  return outDoc.save({ useObjectStreams: true });
+}
+
+function renderCsOutputList() {
+  const area = $("csOutputArea");
+  const listEl = $("csOutputList");
+  const downloadAllBtn = $("csDownloadAllBtn");
+  if (!area || !listEl) return;
+
+  if (!csGeneratedFiles.length) {
+    area.classList.add("hidden");
+    return;
+  }
+
+  area.classList.remove("hidden");
+  downloadAllBtn?.classList.toggle("hidden", csGeneratedFiles.length < 2);
+
+  const totalOutBytes = csGeneratedFiles.reduce((sum, f) => sum + f.size, 0);
+  const diffRatio = csSelectedFile?.size
+    ? Math.round((1 - totalOutBytes / csSelectedFile.size) * 100)
+    : 0;
+  const ratioText = diffRatio > 0
+    ? `元サイズ ${formatBytes(csSelectedFile.size)} → 合計 ${formatBytes(totalOutBytes)}（${diffRatio}%削減）`
+    : `元サイズ ${formatBytes(csSelectedFile.size)} → 合計 ${formatBytes(totalOutBytes)}`;
+
+  msg("csOutputSummary", `出力完了（${csGeneratedFiles.length}ファイル）｜${ratioText}`);
+
+  listEl.innerHTML = csGeneratedFiles.map((item, idx) => `
+    <div class="cs-output-item">
+      <div class="cs-output-meta">
+        <strong>${escapeHtml(item.filename)}</strong>
+        <span class="muted small">${item.pageCount}ページ ・ ${formatBytes(item.size)}</span>
+      </div>
+      <a class="cs-file-dl-btn" href="${item.url}" download="${escapeHtml(item.filename)}" data-cs-dl-idx="${idx}">⬇ 保存</a>
+    </div>
+  `).join("");
+}
+
+const csDropZone = $("csPdfDropZone");
+const csFileInput = $("csPdfFileInput");
+
+csDropZone?.addEventListener("click", () => csFileInput?.click());
+csDropZone?.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    csFileInput?.click();
+  }
+});
+csDropZone?.addEventListener("dragover", (event) => {
+  event.preventDefault();
+  csDropZone.classList.add("is-dragover");
+});
+csDropZone?.addEventListener("dragleave", () => csDropZone.classList.remove("is-dragover"));
+csDropZone?.addEventListener("drop", (event) => {
+  event.preventDefault();
+  csDropZone.classList.remove("is-dragover");
+  const file = event.dataTransfer?.files?.[0];
+  if (file) handleCsPdfSelection(file);
+});
+csFileInput?.addEventListener("change", () => {
+  const file = csFileInput.files?.[0];
+  if (file) handleCsPdfSelection(file);
+});
+$("csClearPdfBtn")?.addEventListener("click", clearCsPdfSelection);
+
+$("csSplitModeSelect")?.addEventListener("change", () => {
+  const mode = $("csSplitModeSelect").value;
+  $("csPageRangeWrap")?.classList.toggle("hidden", mode !== "range");
+  $("csChunkSizeWrap")?.classList.toggle("hidden", mode !== "chunk");
+});
+
+$("csCompressModeSelect")?.addEventListener("change", () => {
+  const mode = $("csCompressModeSelect").value;
+  $("csGrayscaleWrap")?.classList.toggle("hidden", mode === "lossless");
+});
+
+$("csProcessPdfBtn")?.addEventListener("click", async () => {
+  if (!csSelectedFile) return;
+  const btn = $("csProcessPdfBtn");
+  const label = $("csProcessPdfBtnLabel");
+  btn.disabled = true;
+  if (label) label.textContent = "PDFを処理中...";
+  revokeCsGeneratedUrls();
+  $("csOutputArea")?.classList.add("hidden");
+
+  try {
+    const { PDFDocument } = await getPdfLib();
+    const arrayBuffer = await csSelectedFile.arrayBuffer();
+    const srcDoc = await PDFDocument.load(arrayBuffer, { ignoreEncryption: true });
+    const totalPages = srcDoc.getPageCount();
+    const groups = buildPageGroups(totalPages);
+    const compressMode = $("csCompressModeSelect")?.value || "lossless";
+    const grayscale = Boolean($("csGrayscaleCheck")?.checked);
+    const baseName = csSelectedFile.name.replace(/\.pdf$/i, "") || "document";
+
+    let pdfjsDoc = null;
+    if (compressMode !== "lossless") {
+      const pdfjsLib = await getPdfJs();
+      pdfjsDoc = await pdfjsLib.getDocument({ data: arrayBuffer.slice(0) }).promise;
+    }
+
+    for (let i = 0; i < groups.length; i += 1) {
+      const group = groups[i];
+      msg("csProcessStatus", `処理中...（${i + 1} / ${groups.length} ファイル目・${group.pages.length}ページ）`);
+      let outBytes;
+      if (compressMode === "lossless") {
+        outBytes = await createLosslessPdfGroup(srcDoc, group.pages, PDFDocument);
+      } else {
+        const rasterCfg = compressMode === "strong"
+          ? { scale: 1.0, quality: 0.58, grayscale }
+          : { scale: 1.25, quality: 0.72, grayscale };
+        outBytes = await createRasterCompressedPdfGroup(pdfjsDoc, group.pages, PDFDocument, rasterCfg);
+      }
+
+      const blob = new Blob([outBytes], { type: "application/pdf" });
+      csGeneratedFiles.push({
+        filename: `${baseName}_${group.suffix}.pdf`,
+        url: URL.createObjectURL(blob),
+        size: blob.size,
+        pageCount: group.pages.length
+      });
+    }
+
+    renderCsOutputList();
+    msg("csProcessStatus", "完了しました！下の「⬇ 保存」からダウンロードし、NotebookLM へアップロードしてください。");
+  } catch (error) {
+    msg("csProcessStatus", `PDFの処理中にエラーが発生しました：${error?.message || "暗号化または破損している可能性があります"}`);
+  } finally {
+    btn.disabled = !csSelectedFile;
+    if (label) label.textContent = "PDFを分割・圧縮する";
+  }
+});
+
+$("csDownloadAllBtn")?.addEventListener("click", () => {
+  csGeneratedFiles.forEach((item, idx) => {
+    setTimeout(() => {
+      const a = document.createElement("a");
+      a.href = item.url;
+      a.download = item.filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }, idx * 250);
+  });
+});
+
+document.querySelectorAll("[data-cs-preset]").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    document.querySelectorAll("[data-cs-preset]").forEach((el) => el.classList.remove("active"));
+    chip.classList.add("active");
+    csActivePreset = chip.dataset.csPreset || "balanced";
+    updateCsPromptPreview();
+  });
+});
+
+$("csSubjectInput")?.addEventListener("input", updateCsPromptPreview);
+$("csFocusInput")?.addEventListener("input", updateCsPromptPreview);
+
+async function copyCsPromptToClipboard() {
+  const text = $("csPromptTextarea")?.value || "";
+  if (!text) return false;
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const area = $("csPromptTextarea");
+    area.select();
+    return document.execCommand("copy");
+  }
+}
+
+$("csCopyPromptBtn")?.addEventListener("click", async () => {
+  const ok = await copyCsPromptToClipboard();
+  if (ok) {
+    msg("csCopyPromptBtnLabel", "コピーしました！");
+    msg("csCopyStatus", "✓ クリップボードにコピー完了（NotebookLMのチャット欄に貼り付けてください）");
+    setTimeout(() => {
+      msg("csCopyPromptBtnLabel", "持ち込み用プロンプトをワンクリックコピー");
+    }, 2200);
+  } else {
+    msg("csCopyStatus", "コピーに失敗しました。テキスト欄を選択して手動でコピーしてください。");
+  }
+});
+
+$("csCopyAndOpenBtn")?.addEventListener("click", async () => {
+  await copyCsPromptToClipboard();
+  msg("csCopyStatus", "✓ プロンプトをコピーし、NotebookLM を新しいタブで開きました");
+  window.open("https://notebooklm.google.com/", "_blank", "noopener,noreferrer");
+});
+
+updateCsPromptPreview();

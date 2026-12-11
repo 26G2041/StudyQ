@@ -290,6 +290,7 @@
       <div class="home-actions top-gap">
         <button data-go="quiz">学習を始める <span aria-hidden="true">→</span></button>
         <button class="secondary" data-go="library">問題集・解説を見る</button>
+        <button class="secondary" data-go="adminCheatSheet">📄 持ち込みPDF・NotebookLM準備</button>
       </div>
       <div class="home-review-link"><button class="text-button" data-start-mode="review">🔖 間違えた問題を復習する →</button></div>
     </section>
@@ -422,6 +423,7 @@
         <button type="button" class="secondary" data-admin-tab="adminManage">📚 自分の問題一覧</button>
         <button type="button" class="active" data-admin-tab="adminAdd">✍ 新しい問題を追加</button>
         <button type="button" class="secondary" data-admin-tab="adminPdf">✦ PDFから自動作成</button>
+        <button type="button" class="secondary" data-admin-tab="adminCheatSheet">📄 持ち込みPDF・NotebookLM</button>
       </div>
       <div class="role-banner" data-role-banner>
         <span class="role-badge" data-role-badge>作成者モード</span>
@@ -541,6 +543,7 @@
         <button type="button" class="secondary" data-admin-tab="adminManage">📚 自分の問題一覧</button>
         <button type="button" class="secondary" data-admin-tab="adminAdd">✍ 新しい問題を追加</button>
         <button type="button" class="active" data-admin-tab="adminPdf">✦ PDFから自動作成</button>
+        <button type="button" class="secondary" data-admin-tab="adminCheatSheet">📄 持ち込みPDF・NotebookLM</button>
       </div>
       <div class="role-banner" data-role-banner>
         <span class="role-badge" data-role-badge>作成者モード</span>
@@ -706,6 +709,7 @@
         <button type="button" class="active" data-admin-tab="adminManage">📚 自分の問題一覧</button>
         <button type="button" class="secondary" data-admin-tab="adminAdd">✍ 新しい問題を追加</button>
         <button type="button" class="secondary" data-admin-tab="adminPdf">✦ PDFから自動作成</button>
+        <button type="button" class="secondary" data-admin-tab="adminCheatSheet">📄 持ち込みPDF・NotebookLM</button>
       </div>
       <div class="role-banner" data-role-banner>
         <span class="role-badge" data-role-badge>作成者モード</span>
@@ -833,6 +837,163 @@
       <p id="adminManageMessage" class="muted" role="status"></p>
       <div id="questionList" class="admin-question-list"></div>
     </section>
+    <section id="adminCheatSheet" class="tab card hidden">
+      <div class="page-intro compact-intro">
+        <p class="eyebrow">EXAM CHEAT SHEET STUDIO</p>
+        <h1>持ち込みPDF・NotebookLM準備</h1>
+      </div>
+      <div class="admin-tabs">
+        <button type="button" class="secondary" data-admin-tab="adminManage">📚 自分の問題一覧</button>
+        <button type="button" class="secondary" data-admin-tab="adminAdd">✍ 新しい問題を追加</button>
+        <button type="button" class="secondary" data-admin-tab="adminPdf">✦ PDFから自動作成</button>
+        <button type="button" class="active" data-admin-tab="adminCheatSheet">📄 持ち込みPDF・NotebookLM</button>
+      </div>
+
+      <div class="role-banner">
+        <span class="role-badge">APIキー不要・ローカル処理</span>
+        <span>PDFの分割・圧縮はすべてブラウザ内で完結します。資料は外部サーバーへ送信されません。</span>
+      </div>
+
+      <h2>テスト対策・持ち込み用（A4両面）PDF作成アシスタント</h2>
+      <p class="muted">講義資料のPDFをNotebookLM向けに分割・軽量化し、A4両面1枚に凝縮するための専用プロンプトをワンクリックでコピーできます。</p>
+
+      <!-- STEP 1: PDF分割・圧縮 -->
+      <div class="pdf-step-card">
+        <div class="pdf-step-head">
+          <span class="step-badge">STEP 1</span>
+          <h3>PDFの分割・圧縮（ブラウザ内処理）</h3>
+        </div>
+
+        <input id="csPdfFileInput" type="file" accept="application/pdf" class="hidden">
+        <div id="csPdfDropZone" class="pdf-dropzone" tabindex="0" role="button" aria-label="分割・圧縮するPDFファイルを選択">
+          <div class="pdf-drop-icon" aria-hidden="true">📑</div>
+          <p class="pdf-drop-title">クリックして講義資料PDFを選択、またはドラッグ＆ドロップ</p>
+          <p class="pdf-drop-sub">対応形式：PDF（ページ抽出・Nページ分割・画像再圧縮に対応）</p>
+        </div>
+
+        <div id="csPdfFileInfo" class="pdf-file-info hidden">
+          <div class="pdf-file-meta">
+            <span class="pdf-file-badge">PDF</span>
+            <div class="pdf-file-text">
+              <strong id="csPdfFileName">lecture.pdf</strong>
+              <span id="csPdfFileSize" class="muted small">0 KB</span>
+            </div>
+          </div>
+          <button id="csClearPdfBtn" type="button" class="ghost">ファイルを変更</button>
+        </div>
+
+        <div class="cs-options-grid">
+          <div>
+            <label for="csSplitModeSelect">分割方法</label>
+            <select id="csSplitModeSelect">
+              <option value="range" selected>ページ範囲を指定して抽出（1ファイル）</option>
+              <option value="chunk">指定ページ数ごとに自動分割（複数ファイル）</option>
+              <option value="all">全ページのまま圧縮・最適化</option>
+            </select>
+          </div>
+
+          <div id="csPageRangeWrap">
+            <label for="csPageRangeInput">抽出するページ範囲</label>
+            <input id="csPageRangeInput" type="text" placeholder="例: 1-15, 22-30（空欄で全ページ）" autocomplete="off">
+          </div>
+
+          <div id="csChunkSizeWrap" class="hidden">
+            <label for="csChunkSizeInput">1ファイルあたりのページ数</label>
+            <input id="csChunkSizeInput" type="number" min="1" max="200" step="1" value="15">
+          </div>
+
+          <div>
+            <label for="csCompressModeSelect">圧縮・最適化レベル</label>
+            <select id="csCompressModeSelect">
+              <option value="lossless" selected>標準（高速・テキスト品質維持）</option>
+              <option value="balanced">中圧縮（スキャンPDF軽量化・1.25x）</option>
+              <option value="strong">強力圧縮（容量最小化・1.0x）</option>
+            </select>
+          </div>
+        </div>
+
+        <label id="csGrayscaleWrap" class="checkbox-inline hidden">
+          <input id="csGrayscaleCheck" type="checkbox">
+          <span>白黒（グレースケール）化してさらに容量を削減する</span>
+        </label>
+
+        <div class="pdf-generate-footer">
+          <button id="csProcessPdfBtn" type="button" class="primary-action" disabled>
+            <span id="csProcessPdfBtnLabel">PDFを分割・圧縮する</span>
+          </button>
+          <p id="csProcessStatus" class="muted" role="status"></p>
+        </div>
+
+        <div id="csOutputArea" class="cs-output-area hidden">
+          <div class="cs-output-header">
+            <strong id="csOutputSummary">処理完了</strong>
+            <button id="csDownloadAllBtn" type="button" class="secondary small-btn hidden">⬇ すべて順番にダウンロード</button>
+          </div>
+          <div id="csOutputList" class="cs-output-list"></div>
+        </div>
+      </div>
+
+      <!-- STEP 2: 持ち込み用プロンプト -->
+      <div class="pdf-step-card">
+        <div class="pdf-step-head">
+          <span class="step-badge">STEP 2</span>
+          <h3>テスト持ち込み用（A4両面）プロンプトをコピー</h3>
+        </div>
+
+        <div class="cs-prompt-meta-grid">
+          <div>
+            <label for="csSubjectInput">科目・テスト名（任意）</label>
+            <input id="csSubjectInput" type="text" placeholder="例：情報ネットワーク論 期末試験" autocomplete="off">
+          </div>
+          <div>
+            <label for="csFocusInput">特に重視したい範囲・条件（任意）</label>
+            <input id="csFocusInput" type="text" placeholder="例：第5〜10回のプロトコル比較と計算問題を中心に" autocomplete="off">
+          </div>
+        </div>
+
+        <label>プロンプトの型（プリセット）</label>
+        <div class="prompt-presets" role="group" aria-label="持ち込み用プロンプトプリセット">
+          <button type="button" class="preset-chip active" data-cs-preset="balanced">A4両面・標準バランス（用語＋比較表＋要点）</button>
+          <button type="button" class="preset-chip" data-cs-preset="formula">A4両面・理系/計算中心（公式＋解法手順＋注意点）</button>
+          <button type="button" class="preset-chip" data-cs-preset="essay">A4両面・論述/記述対策（論点＋キーワード＋構成枠）</button>
+        </div>
+
+        <label for="csPromptTextarea">NotebookLM 貼り付け用プロンプト（編集可）</label>
+        <textarea id="csPromptTextarea" class="cs-prompt-textarea" rows="11"></textarea>
+
+        <div class="cs-copy-bar">
+          <button id="csCopyPromptBtn" type="button" class="ai-btn">
+            <span aria-hidden="true">📋</span>
+            <span id="csCopyPromptBtnLabel">持ち込み用プロンプトをワンクリックコピー</span>
+          </button>
+          <span id="csCopyStatus" class="cs-copy-status" role="status" aria-live="polite"></span>
+        </div>
+      </div>
+
+      <!-- STEP 3: NotebookLMへ誘導 -->
+      <div class="pdf-step-card cs-notebooklm-card">
+        <div class="pdf-step-head">
+          <span class="step-badge">STEP 3</span>
+          <h3>NotebookLM で A4両面チートシートPDFを作成</h3>
+        </div>
+
+        <ol class="cs-guide-steps">
+          <li><strong>NotebookLM を開く</strong>：下のボタンから新しいノートブックを作成し、STEP 1 で保存した PDF を「ソースを追加」からアップロードします。</li>
+          <li><strong>プロンプトを貼り付けて送信</strong>：チャット欄に STEP 2 でコピーしたプロンプトを貼り付けて実行します。</li>
+          <li><strong>A4両面PDFとして保存</strong>：生成された回答の右上のコピー／メモ保存、またはブラウザの印刷（<code>Ctrl+P</code> / <code>Cmd+P</code>）から<strong>「PDFに保存」・用紙サイズ A4・倍率 80〜90%・両面印刷</strong>で出力します。</li>
+        </ol>
+
+        <div class="cs-notebooklm-actions">
+          <a href="https://notebooklm.google.com/" target="_blank" rel="noopener noreferrer" class="cs-nlm-link-btn">
+            <span>↗ NotebookLM を開く（新しいタブ）</span>
+          </a>
+          <button id="csCopyAndOpenBtn" type="button" class="secondary">
+            <span>📋 プロンプトをコピーして NotebookLM を開く</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
   </section>
   <p id="globalMessage" class="muted" role="status"></p>
 </main>

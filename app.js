@@ -33,6 +33,7 @@ let profile = {};
 let currentSet = [];
 let currentIndex = 0;
 let answered = false;
+let wordOrderState = null;
 let activeMode = "quiz";
 let questionsListenerStarted = false;
 let profileListenerStarted = false;
@@ -1356,6 +1357,9 @@ function start(mode, customQuestions = null) {
     $("qCounter").textContent = "";
     $("answerInput").value = "";
     $("answerInput").disabled = true;
+    $("answerInputLabel").classList.remove("hidden");
+    $("wordOrderExercise").classList.add("hidden");
+    wordOrderState = null;
     $("checkBtn").disabled = true;
     $("nextBtn").disabled = true;
     $("feedback").classList.add("hidden");
@@ -1375,14 +1379,107 @@ function showQuestion() {
   $("qCounter").textContent = `${currentIndex + 1} / ${currentSet.length} 問`;
   $("quizProgress").style.width = `${Math.round((currentIndex / currentSet.length) * 100)}%`;
   $("qText").textContent = question.question || "";
+  wordOrderState = createWordOrderState(question.answer);
   $("answerInput").value = "";
-  $("answerInput").disabled = false;
-  $("checkBtn").disabled = false;
+  $("answerInput").disabled = Boolean(wordOrderState);
+  $("answerInputLabel").classList.toggle("hidden", Boolean(wordOrderState));
+  $("wordOrderExercise").classList.toggle("hidden", !wordOrderState);
+  if (wordOrderState) {
+    renderWordOrderExercise();
+  }
+  $("checkBtn").disabled = Boolean(wordOrderState);
   $("nextBtn").disabled = true;
   $("feedback").classList.add("hidden");
   $("quizStage").classList.add("is-active");
-  $("answerInput").focus();
+  if (!wordOrderState) $("answerInput").focus();
 }
+
+function createWordOrderState(answer) {
+  const cleanAnswer = String(answer || "").trim();
+  if (!cleanAnswer || /[^\x20-\x7E\u2013\u2014\u2018\u2019\u201C\u201D]/.test(cleanAnswer)) return null;
+
+  const tokens = cleanAnswer.split(/\s+/);
+  const wordCount = (cleanAnswer.match(/[A-Za-z]+(?:['’][A-Za-z]+)*/g) || []).length;
+  if (tokens.length < 3 || wordCount < 3) return null;
+
+  const shuffledTokens = tokens.map((text, id) => ({ id, text }));
+  for (let i = shuffledTokens.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [shuffledTokens[i], shuffledTokens[j]] = [shuffledTokens[j], shuffledTokens[i]];
+  }
+  if (shuffledTokens.every((token, index) => token.id === index)) {
+    shuffledTokens.reverse();
+  }
+
+  return {
+    tokens: shuffledTokens,
+    selectedIds: []
+  };
+}
+
+function renderWordOrderExercise() {
+  const selected = $("wordOrderAnswer");
+  const pool = $("wordOrderPool");
+  const selectedIds = new Set(wordOrderState.selectedIds);
+  const selectedTokens = wordOrderState.selectedIds.map((id) =>
+    wordOrderState.tokens.find((token) => token.id === id)
+  );
+  const availableTokens = wordOrderState.tokens.filter((token) => !selectedIds.has(token.id));
+
+  selected.replaceChildren();
+  pool.replaceChildren();
+  selectedTokens.forEach((token) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "word-order-chip is-selected";
+    button.dataset.wordToken = String(token.id);
+    button.dataset.wordLocation = "answer";
+    button.textContent = token.text;
+    button.setAttribute("aria-label", `${token.text}を選択肢に戻す`);
+    selected.append(button);
+  });
+  availableTokens.forEach((token) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "word-order-chip";
+    button.dataset.wordToken = String(token.id);
+    button.dataset.wordLocation = "pool";
+    button.textContent = token.text;
+    button.setAttribute("aria-label", `${token.text}を解答に追加`);
+    pool.append(button);
+  });
+
+  const complete = selectedIds.size === wordOrderState.tokens.length;
+  $("wordOrderStatus").textContent = complete
+    ? "すべての単語を並べました。答え合わせに進めます。"
+    : `${selectedIds.size} / ${wordOrderState.tokens.length} 語を選択`;
+  $("checkBtn").disabled = !complete;
+}
+
+$("wordOrderExercise").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-word-token]");
+  if (!button || answered || !wordOrderState) return;
+
+  const tokenId = Number(button.dataset.wordToken);
+  const wasInPool = button.dataset.wordLocation === "pool";
+  if (wasInPool) {
+    wordOrderState.selectedIds.push(tokenId);
+  } else {
+    wordOrderState.selectedIds = wordOrderState.selectedIds.filter((id) => id !== tokenId);
+  }
+  renderWordOrderExercise();
+  const focusTarget = wasInPool
+    ? $("wordOrderPool").querySelector("[data-word-token]") || $("wordOrderAnswer").querySelector(`[data-word-token="${tokenId}"]`)
+    : $("wordOrderPool").querySelector(`[data-word-token="${tokenId}"]`);
+  focusTarget?.focus();
+});
+
+$("wordOrderResetBtn").addEventListener("click", () => {
+  if (answered || !wordOrderState) return;
+  wordOrderState.selectedIds = [];
+  renderWordOrderExercise();
+  $("wordOrderPool").querySelector("[data-word-token]")?.focus();
+});
 
 function renderQuizFeedback(record) {
   const { question, userAnswer, correct } = record;
@@ -1524,7 +1621,11 @@ $("checkBtn").addEventListener("click", async () => {
   if (answered || !currentUser) return;
   const question = currentSet[currentIndex];
   const meta = question._meta || parseQuestionMeta(question);
-  const userAnswer = $("answerInput").value;
+  const userAnswer = wordOrderState
+    ? wordOrderState.selectedIds
+      .map((id) => wordOrderState.tokens.find((token) => token.id === id).text)
+      .join(" ")
+    : $("answerInput").value;
   if (!userAnswer.trim()) {
     msg("globalMessage", "解答を入力してください。");
     return;
@@ -1575,6 +1676,9 @@ $("nextBtn").addEventListener("click", () => {
     $("qCategory").textContent = "";
     $("answerInput").value = "";
     $("answerInput").disabled = true;
+    $("answerInputLabel").classList.remove("hidden");
+    $("wordOrderExercise").classList.add("hidden");
+    wordOrderState = null;
     $("checkBtn").disabled = true;
     $("nextBtn").disabled = true;
     showQuizResult();

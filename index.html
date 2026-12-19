@@ -348,8 +348,15 @@
         <div class="progress-track"><div id="quizProgress" class="progress-value"></div></div>
         <div class="question-label">QUESTION</div>
         <div class="question" id="qText">カテゴリとナンバーを選択して「出題を開始」を押してください。</div>
-        <label for="answerInput">あなたの解答</label>
+        <label id="answerInputLabel" for="answerInput">あなたの解答</label>
         <input id="answerInput" class="answer-input" placeholder="答えを入力してください" autocomplete="off" disabled>
+        <div id="wordOrderExercise" class="word-order-exercise hidden">
+          <p class="word-order-instructions">単語を選んで、正しい英文になる順番に並べてください。</p>
+          <div id="wordOrderAnswer" class="word-order-answer" role="group" aria-label="選択した単語の順番" aria-live="polite"></div>
+          <p id="wordOrderStatus" class="word-order-status" aria-live="polite"></p>
+          <div id="wordOrderPool" class="word-order-pool" role="group" aria-label="並べ替える単語"></div>
+          <button id="wordOrderResetBtn" class="secondary small-btn" type="button">並びをリセット</button>
+        </div>
         <div class="quiz-actions">
           <button id="checkBtn" class="primary-action" disabled>答え合わせ</button>
           <button id="nextBtn" class="secondary" disabled>次の問題へ →</button>

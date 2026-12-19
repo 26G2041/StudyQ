@@ -696,6 +696,12 @@ function updateQuizFilterSummary() {
     }
     return matchesCategoryAndNumber(item, selectedCat, selectedNum);
   });
+  const hasEnglishQuestions = selectedCat !== "all" && getAllEnrichedQuestions()
+    .some((item) => item._meta.category === selectedCat && isWordOrderEligible(item.answer));
+  $("quizAnswerModeWrap")?.classList.toggle("hidden", !hasEnglishQuestions);
+  if (!hasEnglishQuestions && $("quizAnswerModeSelect")) {
+    $("quizAnswerModeSelect").value = "writing";
+  }
   const reviewMatched = matched.filter((item) => Boolean(profile.mistakes?.[item.id]));
 
   const scopeLabel = selectedCat === "all"
@@ -1379,7 +1385,9 @@ function showQuestion() {
   $("qCounter").textContent = `${currentIndex + 1} / ${currentSet.length} 問`;
   $("quizProgress").style.width = `${Math.round((currentIndex / currentSet.length) * 100)}%`;
   $("qText").textContent = question.question || "";
-  wordOrderState = createWordOrderState(question.answer);
+  wordOrderState = $("quizAnswerModeSelect")?.value === "word-order"
+    ? createWordOrderState(question.answer)
+    : null;
   $("answerInput").value = "";
   $("answerInput").disabled = Boolean(wordOrderState);
   $("answerInputLabel").classList.toggle("hidden", Boolean(wordOrderState));
@@ -1394,13 +1402,19 @@ function showQuestion() {
   if (!wordOrderState) $("answerInput").focus();
 }
 
-function createWordOrderState(answer) {
+function isWordOrderEligible(answer) {
   const cleanAnswer = String(answer || "").trim();
-  if (!cleanAnswer || /[^\x20-\x7E\u2013\u2014\u2018\u2019\u201C\u201D]/.test(cleanAnswer)) return null;
+  if (!cleanAnswer || /[^\x20-\x7E\u2013\u2014\u2018\u2019\u201C\u201D]/.test(cleanAnswer)) return false;
 
   const tokens = cleanAnswer.split(/\s+/);
   const wordCount = (cleanAnswer.match(/[A-Za-z]+(?:['’][A-Za-z]+)*/g) || []).length;
-  if (tokens.length < 3 || wordCount < 3) return null;
+  return tokens.length >= 3 && wordCount >= 3;
+}
+
+function createWordOrderState(answer) {
+  if (!isWordOrderEligible(answer)) return null;
+  const cleanAnswer = String(answer || "").trim();
+  const tokens = cleanAnswer.split(/\s+/);
 
   const shuffledTokens = tokens.map((text, id) => ({ id, text }));
   for (let i = shuffledTokens.length - 1; i > 0; i -= 1) {

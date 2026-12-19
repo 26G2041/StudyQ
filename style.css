@@ -326,6 +326,9 @@ textarea { min-height: 100px; resize: vertical; }
 .filter-grid-2 label { margin-top: 10px; }
 .filter-grid-2 select { margin-bottom: 8px; }
 .filter-summary-text { margin: 4px 0 14px; color: #544435; font-size: .85rem; font-weight: 700; }
+.quiz-answer-mode { margin: 12px 0; padding: 12px 14px; border: 1px solid #dfd2bc; border-radius: 10px; background: var(--paper-warm); }
+.quiz-answer-mode label { margin-top: 0; }
+.quiz-answer-mode .field-hint { margin: 6px 0 0; }
 
 /* Quiz Spine Quick Bar */
 .quiz-spine-bar {

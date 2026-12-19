@@ -655,13 +655,8 @@
         <div class="pdf-options-grid-3">
           <div>
             <label for="pdfQuestionCount">生成する問題数</label>
-            <select id="pdfQuestionCount">
-              <option value="5">5問</option>
-              <option value="8" selected>8問（標準）</option>
-              <option value="12">12問</option>
-              <option value="15">15問</option>
-              <option value="20">20問</option>
-            </select>
+            <input id="pdfQuestionCount" type="number" min="1" max="30" step="1" value="8" inputmode="numeric" aria-describedby="pdfQuestionCountHint">
+            <p id="pdfQuestionCountHint" class="field-hint">1〜30問で指定できます</p>
           </div>
           <div>
             <label for="pdfPageRangeInput">対象ページ（任意）</label>

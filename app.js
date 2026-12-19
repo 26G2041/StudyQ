@@ -2546,6 +2546,7 @@ function updatePdfGenerateButtonState() {
   const btn = $("generateFromPdfBtn");
   const label = $("generateFromPdfBtnLabel");
   const cancelBtn = $("cancelPdfGenerateBtn");
+  const countInput = $("pdfQuestionCount");
   if (!btn || !label) return;
 
   if (pdfGenerating) {
@@ -2558,9 +2559,22 @@ function updatePdfGenerateButtonState() {
 
   btn.classList.remove("is-loading");
   label.textContent = "PDFから問題を生成する";
-  btn.disabled = !selectedPdfFile;
+  const count = getPdfQuestionCount();
+  btn.disabled = !selectedPdfFile || count === null;
+  if (countInput) {
+    countInput.setAttribute("aria-invalid", count === null ? "true" : "false");
+  }
   cancelBtn?.classList.add("hidden");
 }
+
+function getPdfQuestionCount() {
+  const countInput = $("pdfQuestionCount");
+  if (!countInput) return null;
+  const count = Number(countInput.value);
+  return Number.isInteger(count) && count >= 1 && count <= 30 ? count : null;
+}
+
+$("pdfQuestionCount")?.addEventListener("input", updatePdfGenerateButtonState);
 
 function setSelectedPdfFile(file) {
   if (!file) {
@@ -2773,7 +2787,7 @@ async function streamGeminiPdfQuestions({
     throw new Error("PDFから問題文を生成できませんでした。資料の内容やプロンプトを見直して再試行してください。");
   }
 
-  return finalDrafts;
+  return finalDrafts.slice(0, count);
 }
 
 function updatePdfSelectedSummary() {
@@ -2900,7 +2914,12 @@ $("generateFromPdfBtn")?.addEventListener("click", async () => {
 
   const model = getStoredGeminiModel();
   const category = getFullTargetLabel("pdf");
-  const count = Number($("pdfQuestionCount").value) || 8;
+  const count = getPdfQuestionCount();
+  if (count === null) {
+    msg("pdfGenerateStatus", "生成する問題数は1〜30の整数で入力してください。");
+    $("pdfQuestionCount")?.focus();
+    return;
+  }
   const difficulty = $("pdfDifficultySelect").value || "standard";
   const pageRange = $("pdfPageRangeInput")?.value || "";
   const userPrompt = $("pdfPromptInput").value.trim();
@@ -2949,9 +2968,9 @@ $("generateFromPdfBtn")?.addEventListener("click", async () => {
       userPrompt,
       signal: pdfAbortController.signal,
       onProgress: (partialList) => {
-        pdfGeneratedDrafts = partialList;
+        pdfGeneratedDrafts = partialList.slice(0, count);
         renderPdfGeneratedList({ incremental: true });
-        msg("pdfGenerateStatus", `高速生成中...（現在 ${partialList.length} / ${count}問 完了）`);
+        msg("pdfGenerateStatus", `高速生成中...（現在 ${pdfGeneratedDrafts.length} / ${count}問 完了）`);
         if (!scrolledToPreview && partialList.length === 1) {
           scrolledToPreview = true;
           $("pdfPreviewSection")?.scrollIntoView({ behavior: "smooth", block: "nearest" });

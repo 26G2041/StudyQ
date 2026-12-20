@@ -1559,7 +1559,7 @@ function renderQuizFeedback(record) {
         updates[`users/${currentUser.uid}/attempts/${record.attemptId}/correct`] = true;
         updates[`users/${currentUser.uid}/attempts/${record.attemptId}/selfCorrected`] = true;
       }
-      updates[`users/${currentUser.uid}/mistakes/${question.id}`] = null;
+      updates[`users/${currentUser.uid}/mistakes/${question.id}`] = record.immediateRetry ? true : null;
 
       try {
         await update(ref(db), updates);
@@ -1683,6 +1683,7 @@ $("checkBtn").addEventListener("click", async () => {
     record.correct = correct;
     record.selfCorrected = false;
     record.attemptId = attemptId;
+    record.immediateRetry = true;
   } else {
     record = {
       question,
@@ -1704,7 +1705,8 @@ $("checkBtn").addEventListener("click", async () => {
     correct,
     at: Date.now()
   };
-  updates[`users/${currentUser.uid}/mistakes/${question.id}`] = correct ? null : true;
+  updates[`users/${currentUser.uid}/mistakes/${question.id}`] =
+    correct && !question._immediateRetry ? null : true;
 
   try {
     await update(ref(db), updates);

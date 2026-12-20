@@ -37,7 +37,6 @@ let wordOrderState = null;
 let activeMode = "quiz";
 let sessionBaseCount = 0;
 let seenBaseQuestionIds = new Set();
-let immediateRetryIds = new Set();
 let questionsListenerStarted = false;
 let profileListenerStarted = false;
 let editingQuestionId = null;
@@ -1314,7 +1313,6 @@ function start(mode, customQuestions = null) {
   sessionResults = [];
   sessionBaseCount = 0;
   seenBaseQuestionIds = new Set();
-  immediateRetryIds = new Set();
   $("quizResultCard")?.classList.add("hidden");
 
   let filtered;
@@ -1542,16 +1540,7 @@ function renderQuizFeedback(record) {
     `;
 
     const immediateRetryBtn = $("immediateRetryBtn");
-    if (immediateRetryBtn) {
-      immediateRetryBtn.disabled = immediateRetryIds.has(question.id);
-      if (immediateRetryIds.has(question.id)) {
-        immediateRetryBtn.textContent = "↩️ 復習を予約済み";
-      }
-    }
-
     immediateRetryBtn?.addEventListener("click", () => {
-      if (immediateRetryIds.has(question.id)) return;
-      immediateRetryIds.add(question.id);
       const retryQuestion = { ...question, _immediateRetry: true };
       currentSet.splice(currentIndex + 1, 0, retryQuestion);
       currentIndex += 1;

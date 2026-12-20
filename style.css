@@ -989,6 +989,13 @@ details[open] > summary .card-chevron { transform: rotate(180deg); }
   gap: 8px;
   margin-bottom: 6px;
 }
+.feedback-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .quiz-result {
   margin-top: 18px;
   border: 1.5px solid #234d3e;

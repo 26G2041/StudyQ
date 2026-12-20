@@ -35,6 +35,9 @@ let currentIndex = 0;
 let answered = false;
 let wordOrderState = null;
 let activeMode = "quiz";
+let sessionBaseCount = 0;
+let seenBaseQuestionIds = new Set();
+let immediateRetryIds = new Set();
 let questionsListenerStarted = false;
 let profileListenerStarted = false;
 let editingQuestionId = null;
@@ -1309,6 +1312,9 @@ function start(mode, customQuestions = null) {
 
   lastQuizOptions = { mode, category: selectedCategory, number: selectedNumber };
   sessionResults = [];
+  sessionBaseCount = 0;
+  seenBaseQuestionIds = new Set();
+  immediateRetryIds = new Set();
   $("quizResultCard")?.classList.add("hidden");
 
   let filtered;
@@ -1352,6 +1358,7 @@ function start(mode, customQuestions = null) {
   }
 
   currentSet = filtered;
+  sessionBaseCount = filtered.length;
   currentIndex = 0;
   activeMode = mode;
 
@@ -1381,9 +1388,17 @@ function showQuestion() {
   const question = currentSet[currentIndex];
   const meta = question._meta || parseQuestionMeta(question);
   answered = false;
+  if (!question._immediateRetry) {
+    seenBaseQuestionIds.add(question.id);
+  }
+  const baseProgress = sessionBaseCount
+    ? Math.min(seenBaseQuestionIds.size, sessionBaseCount)
+    : 0;
   $("qCategory").textContent = `📖 ${meta.displayCategory}`;
-  $("qCounter").textContent = `${currentIndex + 1} / ${currentSet.length} 問`;
-  $("quizProgress").style.width = `${Math.round((currentIndex / currentSet.length) * 100)}%`;
+  $("qCounter").textContent = question._immediateRetry
+    ? `すぐ復習中（進行 ${baseProgress} / ${sessionBaseCount} 問）`
+    : `${baseProgress} / ${sessionBaseCount} 問`;
+  $("quizProgress").style.width = `${sessionBaseCount ? Math.round((baseProgress / sessionBaseCount) * 100) : 0}%`;
   $("qText").textContent = question.question || "";
   wordOrderState = $("quizAnswerModeSelect")?.value === "word-order"
     ? createWordOrderState(question.answer)
@@ -1517,11 +1532,32 @@ function renderQuizFeedback(record) {
     feedback.innerHTML = `
       <div class="feedback-header">
         <b>🔖 不正解（復習リストに追加しました）</b>
-        <button id="overrideCorrectBtn" type="button" class="secondary small-btn">自分の回答を正解にする</button>
+        <div class="feedback-actions">
+          <button id="immediateRetryBtn" type="button" class="primary-action small-btn">↩️ 今すぐ復習する</button>
+          <button id="overrideCorrectBtn" type="button" class="secondary small-btn">自分の回答を正解にする</button>
+        </div>
       </div>
       あなたの解答：${escapeHtml(userAnswer)}<br>
       正解：${escapeHtml(question.answer)}${explanationHtml}
     `;
+
+    const immediateRetryBtn = $("immediateRetryBtn");
+    if (immediateRetryBtn) {
+      immediateRetryBtn.disabled = immediateRetryIds.has(question.id);
+      if (immediateRetryIds.has(question.id)) {
+        immediateRetryBtn.textContent = "↩️ 復習を予約済み";
+      }
+    }
+
+    immediateRetryBtn?.addEventListener("click", () => {
+      if (immediateRetryIds.has(question.id)) return;
+      immediateRetryIds.add(question.id);
+      const retryQuestion = { ...question, _immediateRetry: true };
+      currentSet.splice(currentIndex + 1, 0, retryQuestion);
+      currentIndex += 1;
+      showQuestion();
+      msg("globalMessage", "この問題をすぐ復習します。元の問題の進行は続きます。");
+    });
 
     $("overrideCorrectBtn")?.addEventListener("click", async () => {
       if (!currentUser || record.correct) return;
@@ -1652,14 +1688,22 @@ $("checkBtn").addEventListener("click", async () => {
   $("nextBtn").disabled = false;
 
   const attemptId = push(ref(db, `users/${currentUser.uid}/attempts`)).key;
-  const record = {
-    question,
-    userAnswer,
-    correct,
-    selfCorrected: false,
-    attemptId
-  };
-  sessionResults.push(record);
+  let record = sessionResults.find((item) => item.question.id === question.id);
+  if (question._immediateRetry && record) {
+    record.userAnswer = userAnswer;
+    record.correct = correct;
+    record.selfCorrected = false;
+    record.attemptId = attemptId;
+  } else {
+    record = {
+      question,
+      userAnswer,
+      correct,
+      selfCorrected: false,
+      attemptId
+    };
+    sessionResults.push(record);
+  }
   renderQuizFeedback(record);
 
   const updates = {};
